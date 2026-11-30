@@ -304,7 +304,7 @@ fn http(url: &str, headers: &[(&str, String)], body: Option<&Value>, timeout: Du
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .user_agent(USER_AGENT)
-        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into();
     let mut last = String::new();

@@ -7,6 +7,11 @@ edition = "2024"
 netfilter = { path = "crates/netfilter" }
 ai = { path = "crates/ai" }
 pages = { path = "crates/pages" }
+vault = { path = "crates/vault" }
+automation = { path = "crates/automation" }
+extensions = { path = "crates/extensions" }
+agent = { path = "crates/agent" }
+sync = { path = "crates/sync" }
 dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -15,7 +20,7 @@ urlencoding = "2.1.3"
 wry = "0.58.2"
 
 [workspace]
-members = [".", "crates/netfilter", "crates/ai", "crates/pages"]
+members = [".", "crates/netfilter", "crates/ai", "crates/pages", "crates/vault", "crates/automation", "crates/extensions", "crates/agent", "crates/sync"]
 
 [profile.release]
 opt-level = 3

@@ -743,6 +743,7 @@ fn main() -> wry::Result<()> {
         api_keys: Default::default(),
     };
     app.refresh_domains();
+    load_api_keys(&app.api_keys, &root);
     let urls: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
     if urls.is_empty() {
         app.new_tab(None, false);
@@ -764,6 +765,28 @@ fn main() -> wry::Result<()> {
             _ => {}
         }
     });
+}
+
+/// Saved API keys (encrypted with Windows DPAPI, or the system keyring elsewhere): this app's own key store first,
+/// then the Python Pelagic's (read only), so keys added there work here too.
+fn load_api_keys(keys: &panel::ApiKeys, root: &std::path::Path) {
+    let mut roots = vec![root.to_path_buf()];
+    if let Some(py) = dirs::data_local_dir().map(|d| d.join("AtlasBrowser")) {
+        roots.push(py);
+    }
+    let Ok(mut map) = keys.lock() else { return };
+    for r in roots {
+        if !r.join("keys.dat").exists() {
+            continue;
+        }
+        let store = vault::KeyStore::new(&r, Arc::new(vault::SecretBox::new(&r)));
+        for id in store.providers() {
+            let k = store.get_key(&id);
+            if !k.is_empty() {
+                map.entry(id).or_insert(k);
+            }
+        }
+    }
 }
 
 /// Proxy / VPN (Settings -> Proxy and VPN): browser-engine switches, read once when the engine starts.

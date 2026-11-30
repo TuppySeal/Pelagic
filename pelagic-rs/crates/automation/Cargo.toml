@@ -1,0 +1,11 @@
+[package]
+name = "automation"
+version = "0.1.0"
+edition = "2024"
+description = "Pelagic local automations: watch specs, conditions, typed steps, scheduling and persistence (UI-free)."
+
+[dependencies]
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+

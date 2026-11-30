@@ -1,0 +1,200 @@
+//! Reading model replies: one action or an `{"actions": [...]}` plan, pulled out of any surrounding prose, plus the
+//! compact history record of an executed reply. Arguments keep the model's key order (see [`crate::ojson`]).
+
+use serde_json::{Map, Value};
+
+use crate::ojson::{OMap, OValue, map_to_value, raw_decode};
+use crate::pyjson::{Dumps, clen, tail, take};
+
+/// One action as the model wrote it: lower-cased name and its arguments (in the model's order).
+pub type RawStep = (String, OMap);
+
+/// The arguments as a serde map (for [`crate::step::Step::from_action`]).
+pub fn args_map(args: &OMap) -> Map<String, Value> {
+    map_to_value(args)
+}
+
+/// Every JSON object that starts at some `{` in the text, in order (Python's `raw_decode` at each brace).
+fn objects(text: &str) -> impl Iterator<Item = OMap> + '_ {
+    text.match_indices('{').filter_map(move |(i, _)| match raw_decode(&text[i..]) {
+        Some((OValue::Object(m), _)) => Some(m),
+        _ => None,
+    })
+}
+
+const NOT_ARGS: [&str; 5] = ["action", "tool", "name", "thought", "args"];
+
+/// Python `a or b or c`: the first truthy value, else the last one.
+fn or<'a>(vals: [Option<&'a OValue>; 3]) -> Option<&'a OValue> {
+    let mut last = None;
+    for v in vals {
+        last = v;
+        if v.is_some_and(|x| x.truthy()) {
+            return v;
+        }
+    }
+    last
+}
+
+fn norm_step(obj: &OMap) -> Option<RawStep> {
+    let g = |k| OValue::get(obj, k);
+    let OValue::Str(action) = or([g("action"), g("tool"), g("name")])? else { return None };
+    let args = match or([g("args"), g("arguments"), g("parameters")]) {
+        Some(OValue::Object(m)) => m.clone(),
+        _ => obj.iter().filter(|(k, _)| !NOT_ARGS.contains(&k.as_str())).cloned().collect(),
+    };
+    Some((action.trim().to_lowercase(), args))
+}
+
+fn thought_of(obj: &OMap) -> String {
+    OValue::get(obj, "thought").map(|t| t.py_str()).unwrap_or_default()
+}
+
+/// The first JSON object with an "action" in a reply → (action, args, thought).
+pub fn parse_action(text: &str) -> Option<(String, OMap, String)> {
+    objects(text).find_map(|obj| norm_step(&obj).map(|(a, g)| (a, g, thought_of(&obj))))
+}
+
+/// Reply → (thought, steps). Accepts one action or `{"actions": [...]}` for a batch (at most `max_steps`).
+pub fn parse_plan_max(text: &str, max_steps: usize) -> Option<(String, Vec<RawStep>)> {
+    for obj in objects(text) {
+        if let Some(OValue::Array(list)) = OValue::get(&obj, "actions") {
+            let steps: Vec<RawStep> = list.iter()
+                .filter_map(|a| if let OValue::Object(m) = a { norm_step(m) } else { None }).collect();
+            if !steps.is_empty() {
+                return Some((thought_of(&obj), steps.into_iter().take(max_steps).collect()));
+            }
+        }
+        if let Some(one) = norm_step(&obj) {
+            return Some((thought_of(&obj), vec![one]));
+        }
+    }
+    None
+}
+
+pub fn parse_plan(text: &str) -> Option<(String, Vec<RawStep>)> {
+    parse_plan_max(text, 6)
+}
+
+/// Bound old context without silently presenting a cut excerpt as complete.
+pub fn head_tail(text: &str, limit: usize) -> String {
+    if clen(text) <= limit {
+        return text.to_string();
+    }
+    let marker = "\n[older text shortened; extract again for exact details]\n";
+    let available = limit.saturating_sub(clen(marker));
+    let head = available * 3 / 4;
+    format!("{}{}{}", take(text, head), marker, tail(text, available - head))
+}
+
+fn obj(entries: Vec<(&str, OValue)>) -> OValue {
+    OValue::Object(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn step_obj((action, args): &RawStep) -> OValue {
+    obj(vec![("action", OValue::Str(action.clone())), ("args", OValue::Object(args.clone()))])
+}
+
+/// Keep executed arguments, but do not pay again for the model's private planning prose.
+pub fn compact_action(text: &str) -> String {
+    let Some((_, steps)) = parse_plan(text) else {
+        return head_tail(text, 600);
+    };
+    let record = if steps.len() == 1 {
+        step_obj(&steps[0])
+    } else {
+        obj(vec![("actions", OValue::Array(steps.iter().map(step_obj).collect()))])
+    };
+    record.dumps(Dumps::COMPACT)
+}
+
+/// The history record of an executed reply (Python `json.dumps(..., ensure_ascii=False)`).
+pub fn record(thought: &str, steps: &[RawStep]) -> String {
+    let t = ("thought", OValue::Str(thought.to_string()));
+    let v = if steps.len() == 1 {
+        obj(vec![t, ("action", OValue::Str(steps[0].0.clone())), ("args", OValue::Object(steps[0].1.clone()))])
+    } else {
+        obj(vec![t, ("actions", OValue::Array(steps.iter().map(step_obj).collect()))])
+    };
+    v.dumps(Dumps::UNICODE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    fn first(text: &str) -> (String, Map<String, Value>) {
+        let (_, steps) = parse_plan(text).unwrap();
+        (steps[0].0.clone(), args_map(&steps[0].1))
+    }
+
+    #[test]
+    fn single_action_in_prose() {
+        let (t, steps) = parse_plan("Sure! {\"thought\": \"go\", \"action\": \"Click \", \"args\": {\"id\": 4}} done").unwrap();
+        assert_eq!(t, "go");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(first("Sure! {\"action\": \"Click \", \"args\": {\"id\": 4}}"), ("click".into(), args(json!({"id": 4}))));
+    }
+
+    #[test]
+    fn plan_is_capped_and_skips_bad_entries() {
+        let acts: Vec<String> = (0..9).map(|i| format!(r#"{{"action": "type", "args": {{"id": {i}}}}}"#)).collect();
+        let text = format!(r#"{{"thought": "fill", "actions": ["junk", {{"no": "action"}}, {}]}}"#, acts.join(", "));
+        let (_, steps) = parse_plan(&text).unwrap();
+        assert_eq!(steps.len(), 6);
+        assert_eq!(args_map(&steps[0].1), args(json!({"id": 0})));
+    }
+
+    #[test]
+    fn tool_name_and_flat_args() {
+        assert_eq!(first(r#"{"tool": "navigate", "url": "https://a.test", "thought": "x"}"#),
+                   ("navigate".into(), args(json!({"url": "https://a.test"}))));
+        assert_eq!(first(r#"{"name": "scroll", "parameters": {"pages": 2}}"#).1, args(json!({"pages": 2})));
+        // An empty "action" falls through to "tool", like Python's `or`.
+        assert_eq!(first(r#"{"action": "", "tool": "back"}"#).0, "back");
+    }
+
+    #[test]
+    fn nested_object_found_after_outer_without_action() {
+        assert_eq!(first(r#"{"thought": "x", "wrap": {"action": "wait", "args": {"seconds": 1}}}"#).0, "wait");
+    }
+
+    #[test]
+    fn truncated_or_prose_is_none() {
+        assert!(parse_plan(r#"{"thought":"long unfinished analysis"#).is_none());
+        assert!(parse_plan("I think I should click the button.").is_none());
+        assert!(parse_plan("").is_none());
+        assert!(parse_action(r#"{"action": 5}"#).is_none());
+        let (a, g, t) = parse_action(r#"x {"action":"done","answer":"hi","thought":"ok"}"#).unwrap();
+        assert_eq!((a.as_str(), t.as_str()), ("done", "ok"));
+        assert_eq!(args_map(&g), args(json!({"answer": "hi"})));
+    }
+
+    #[test]
+    fn records_keep_the_model_key_order() {
+        let rec = r#"{"thought": "long planning", "action": "type", "args": {"text": "Ada", "id": 2}}"#;
+        assert_eq!(compact_action(rec), r#"{"action":"type","args":{"text":"Ada","id":2}}"#);
+        let (t, steps) = parse_plan(rec).unwrap();
+        assert_eq!(record(&t, &steps), rec);
+        assert_eq!(compact_action("{}"), "{}");
+        let long = "x".repeat(700);
+        let c = compact_action(&long);
+        assert_eq!(clen(&c), 600);
+        assert!(c.contains("older text shortened"));
+    }
+
+    #[test]
+    fn head_tail_bounds() {
+        let s: String = (0..1000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        let out = head_tail(&s, 200);
+        assert_eq!(clen(&out), 200);
+        assert!(out.starts_with("abc"));
+        assert!(out.ends_with(&s[s.len() - 10..]));
+        assert_eq!(head_tail("short", 200), "short");
+    }
+}

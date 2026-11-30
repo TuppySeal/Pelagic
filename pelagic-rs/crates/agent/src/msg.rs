@@ -1,0 +1,362 @@
+//! The exact result texts the Python agent recorded, for the app's step executor, plus the pure decision helpers
+//! for clicks, checkbox read-back, typing refusals and the guard.
+
+use regex::Regex;
+use serde_json::Value;
+use std::sync::LazyLock;
+
+use crate::pyjson::{Dumps, dumps, fmt_g, py_str, py_str_or, take, truthy_opt};
+use crate::step::TextFormat;
+
+/// Clicks/steps whose label looks irreversible (buy, send, delete, post...).
+pub static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+    r"(?i)\b(buy|purchase|place\s+order|pay|checkout|check\s+out|order\s+now|subscribe|donate|delete|remove\s+account|send|post|publish|tweet|submit|confirm|transfer|withdraw|unsubscribe)\b",
+).unwrap());
+
+pub fn is_sensitive(text: &str) -> bool {
+    SENSITIVE.is_match(text)
+}
+
+pub const DECLINED_ACTION: &str = "The user declined this action. Try another approach or ask them.";
+pub const DECLINED_CLICK: &str = "The user declined this click. Ask them how to proceed.";
+pub const NO_PASSWORDS: &str = "I never type passwords. Use ask_user so the user can enter it themselves.";
+pub const NO_CARDS: &str = "I never type card details. Use ask_user so the user can enter them.";
+pub const DROPDOWN: &str = "That is a dropdown; use the select action instead.";
+pub const CLICK_NO_RESPONSE: &str = "Could not click: the page did not respond.";
+pub const TYPE_NO_RESPONSE: &str = "Typing failed: the page did not respond.";
+pub const NO_RESPONSE: &str = "The page did not respond.";
+pub const NOTHING_FOCUSED_TYPE: &str = "Nothing has the keyboard to type into. Click into the field first (by id, or by \
+    x/y for an editor that has no id), then type again without an id.";
+pub const NOTHING_FOCUSED_PASTE: &str = "Nothing has the keyboard to paste into. Click into the field first (by id, or \
+    by x/y for an editor that has no id), then type again.";
+pub const WENT_BACK: &str = "Went back.";
+pub const WENT_FORWARD: &str = "Went forward.";
+pub const OPENED_TAB: &str = "Opened a new tab.";
+pub const CLOSED_TAB: &str = "Closed the tab.";
+pub const SCROLL_FAILED: &str = "Scroll failed.";
+pub const EXTRACT_FAILED: &str = "Could not read the page text.";
+pub const NO_WATCHER: &str = "No watcher with that name.";
+
+pub fn unknown_action(action: &str) -> String {
+    format!("Unknown action '{action}'. Use one of the listed actions.")
+}
+pub fn no_match(label: &str) -> String {
+    format!("No visible element matches \"{label}\". Pick an id from the list.")
+}
+pub fn navigating(url: &str) -> String {
+    format!("Navigating to {url}")
+}
+pub fn searching(q: &str) -> String {
+    format!("Searching for \u{201c}{q}\u{201d}")
+}
+pub fn waited(seconds: f64) -> String {
+    format!("Waited {}s.", fmt_g(seconds))
+}
+pub fn pressed(key: &str) -> String {
+    format!("Pressed {key}.")
+}
+/// `press_key` refused by the browser.
+pub fn unsupported_key(key: &str) -> String {
+    let last = key.split('+').next_back().unwrap_or("");
+    let hint = if last.chars().count() > 1 {
+        " press_key takes one key name (Enter, Tab, a, Control+A). To enter text use type {\"text\": \"...\"}: \
+         without an id it types into the field that has the keyboard."
+    } else {
+        ""
+    };
+    format!("Unsupported key '{}'.{hint}", take(key, 40))
+}
+pub fn switched(index: usize) -> String {
+    format!("Switched to tab {index}.")
+}
+/// `verb` is "Added" when the name matched an existing group, else "Grouped".
+pub fn grouped(added: bool, count: usize, name: &str) -> String {
+    format!("{} {count} tab(s) in group \u{201c}{}\u{201d}.", if added { "Added" } else { "Grouped" },
+            if name.is_empty() { "unnamed" } else { name })
+}
+pub fn grouped_by_site(moved: usize) -> String {
+    format!("Grouped tabs by site ({moved} tab(s) moved).")
+}
+pub fn no_group(raw_name: &str) -> String {
+    format!("No group named \u{201c}{raw_name}\u{201d}.")
+}
+pub fn ungrouped(raw_name: &str) -> String {
+    format!("Ungrouped \u{201c}{raw_name}\u{201d}.")
+}
+pub fn watch_failed(err: &str) -> String {
+    format!("Could not start the watcher: {err}")
+}
+pub fn watch_started(name: &str, every: f64) -> String {
+    format!("Watcher \u{201c}{name}\u{201d} started: it checks every {}s locally and will notify the user when its \
+             condition is met. Call done now.", fmt_g(every))
+}
+pub fn watch_stopped(name: &str) -> String {
+    format!("Stopped watcher \u{201c}{name}\u{201d}.")
+}
+/// The `watch` step was refused by the guard prompt.
+pub const WATCH_DECLINED: &str = "the user declined repeating those steps";
+
+/// SELECT_OPTION's JSON reply → (text, ok). ok results settle.
+pub fn selected(raw: Option<&str>) -> (String, bool) {
+    let info: Value = raw.and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_else(|| serde_json::json!({"ok": false, "err": NO_RESPONSE}));
+    if truthy_opt(info.get("ok")) {
+        (format!("Selected \u{201c}{}\u{201d}.", py_str_or(info.get("chosen"), "")), true)
+    } else {
+        (info.get("err").map(py_str).unwrap_or_else(|| "Select failed.".into()), false)
+    }
+}
+
+/// SCROLL's reply → Ok(text) (instant, ok) or Err(SCROLL_FAILED).
+pub fn scrolled(up: bool, raw: Option<&str>) -> Result<String, String> {
+    let info: Value = raw.and_then(|r| serde_json::from_str(r).ok()).ok_or(SCROLL_FAILED.to_string())?;
+    match (info.get("y"), info.get("max")) {
+        (Some(y), Some(m)) => Ok(format!("Scrolled {}; now at {}px of {}px.", if up { "up" } else { "down" },
+                                         py_str(y), py_str(m))),
+        _ => Err(SCROLL_FAILED.into()),
+    }
+}
+
+/// FULL_TEXT's reply → Ok("Page text:\nSource: ...") (instant, ok) or Err(EXTRACT_FAILED).
+pub fn extracted(raw: Option<&str>, tab_url: &str) -> Result<String, String> {
+    let info: Value = raw.and_then(|r| serde_json::from_str(r).ok()).ok_or(EXTRACT_FAILED.to_string())?;
+    let text = info.get("text").ok_or(EXTRACT_FAILED.to_string())?;
+    let url = info.get("url").map(py_str).unwrap_or_else(|| tab_url.to_string());
+    Ok(format!("Page text:\nSource: {} ({url})\n{}", py_str_or(info.get("title"), ""), py_str(text)))
+}
+
+/// Parsed PREPARE_CLICK / PREPARE_COORDINATE_CLICK reply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClickInfo {
+    pub x: f64,
+    pub y: f64,
+    /// The point hits the element: send a real (native) click; otherwise run FALLBACK_CLICK.
+    pub good: bool,
+    pub label: String,
+    pub kind: String,
+    pub checkable: bool,
+    /// Checked state before the click (true/false/"mixed"/null).
+    pub before: Value,
+}
+
+/// PREPARE_CLICK reply → Ok(info) or Err(result text, a failure).
+pub fn click_info(raw: Option<&str>) -> Result<ClickInfo, String> {
+    let info: Value = raw.and_then(|r| serde_json::from_str(r).ok()).ok_or(CLICK_NO_RESPONSE.to_string())?;
+    if !truthy_opt(info.get("ok")) {
+        return Err(info.get("err").map(py_str).unwrap_or_else(|| "Click failed.".into()));
+    }
+    let num = |k: &str| info.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    Ok(ClickInfo { x: num("x"), y: num("y"), good: truthy_opt(info.get("good")),
+                   label: info.get("label").map(py_str).unwrap_or_default(),
+                   kind: info.get("kind").map(py_str).unwrap_or_default(),
+                   checkable: truthy_opt(info.get("checkable")),
+                   before: info.get("before").cloned().unwrap_or(Value::Null) })
+}
+
+/// What the click step does after PREPARE_CLICK, given the guard's answer for a sensitive label.
+/// Err(text) is a failed result; Ok(text) is the "Clicked ..." text to report once the click is done.
+/// `element`: Some(id) for an id click, None for a coordinate click.
+pub fn click_text(info: &ClickInfo, element: Option<i64>) -> Result<String, String> {
+    if info.kind.starts_with("select") {
+        return Err(DROPDOWN.into());
+    }
+    let description = match element {
+        Some(i) => format!("[{i}]"),
+        None => format!("({}, {})", fmt_g(info.x), fmt_g(info.y)),
+    };
+    Ok(format!("Clicked {description} \"{}\".", take(&info.label, 60)))
+}
+
+/// After clicking a checkbox/radio/switch: run CHECK_STATE (250 ms after the click on the first read) and pass
+/// its reply here.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Toggle {
+    /// Report this text (settle).
+    Finish(String),
+    /// Read CHECK_STATE again after `delay_ms`, with `reads = 1`.
+    ReadAgain { delay_ms: u64 },
+    /// Run TOGGLE_LAST, then read again after `delay_ms` with `reads = 1` and `retry = false`.
+    ToggleAndRead { delay_ms: u64 },
+}
+
+fn state_word(v: &Value) -> String {
+    match v {
+        Value::Bool(true) => "checked".into(),
+        Value::Bool(false) => "unchecked".into(),
+        Value::String(s) if s == "mixed" => "partly checked".into(),
+        other => py_str(other),
+    }
+}
+
+/// `retry` starts as `info.good`; `reads` starts at 0.
+pub fn toggle_outcome(text: &str, before: &Value, raw: Option<&str>, retry: bool, reads: u32) -> Toggle {
+    let st: Value = raw.filter(|r| !r.is_empty()).and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !truthy_opt(st.get("ok")) {
+        return Toggle::Finish(text.to_string());
+    }
+    let state = st.get("state").cloned().unwrap_or(Value::Null);
+    if &state != before {
+        return Toggle::Finish(format!("{text} It is now {} (was {}). The click worked; don't click it again unless \
+                                       you want to change it back.", state_word(&state), state_word(before)));
+    }
+    if truthy_opt(st.get("radio")) && state == Value::Bool(true) {
+        return Toggle::Finish(format!("{text} It is selected. The click worked."));
+    }
+    if reads == 0 {
+        return Toggle::ReadAgain { delay_ms: 400 };
+    }
+    if retry {
+        return Toggle::ToggleAndRead { delay_ms: 350 };
+    }
+    Toggle::Finish(format!("{text} It is still {}: the page did not accept the change. Look at the page (it may need \
+                            something else first, or show an error) before trying again.", state_word(&state)))
+}
+
+/// TYPE_TEXT / ELEMENT_RECT / FOCUS_CLEAR failure reply → result text.
+pub fn type_failure(raw: Option<&str>) -> String {
+    let info: Option<Value> = raw.and_then(|r| serde_json::from_str(r).ok());
+    match info {
+        Some(i) if i.get("err").and_then(|e| e.as_str()) == Some("password") => NO_PASSWORDS.into(),
+        Some(i) => i.get("err").map(py_str).unwrap_or_else(|| TYPE_NO_RESPONSE.into()),
+        None => TYPE_NO_RESPONSE.into(),
+    }
+}
+
+/// FOCUS_CLEAR failure before a formatted paste.
+pub fn paste_focus_failure(raw: Option<&str>) -> String {
+    let info: Option<Value> = raw.and_then(|r| serde_json::from_str(r).ok());
+    match info {
+        Some(i) if i.get("err").and_then(|e| e.as_str()) == Some("password") => NO_PASSWORDS.into(),
+        Some(i) => i.get("err").map(py_str).unwrap_or_else(|| NO_RESPONSE.into()),
+        None => NO_RESPONSE.into(),
+    }
+}
+
+/// The focused field (FOCUSED_FIELD from the frame that has focus and a field; None when nothing has the keyboard)
+/// → Some(refusal text) when it must not be typed into. `paste` picks the "nothing focused" wording.
+pub fn focused_refusal(field: Option<&Value>, paste: bool) -> Option<String> {
+    match field {
+        None => Some(if paste { NOTHING_FOCUSED_PASTE } else { NOTHING_FOCUSED_TYPE }.into()),
+        Some(f) if truthy_opt(f.get("secret")) => Some(NO_PASSWORDS.into()),
+        Some(f) if truthy_opt(f.get("card")) => Some(NO_CARDS.into()),
+        _ => None,
+    }
+}
+
+fn field_label(field: &Value) -> String {
+    field.get("label").filter(|v| crate::pyjson::truthy(v)).map(py_str).unwrap_or_else(|| "field".into())
+}
+
+pub fn typed(id: i64, submit: bool) -> String {
+    format!("Typed into [{id}]{}", if submit { " and pressed Enter." } else { "." })
+}
+
+pub fn typed_focused(text: &str, field: &Value, submit: bool) -> String {
+    format!("Typed {} characters into the focused field \u{201c}{}\u{201d}{}", text.chars().count(), field_label(field),
+            if submit { " and pressed Enter." } else { "." })
+}
+
+/// PASTE_HTML reply → Ok(text) or Err(text). `plain_len` is the length of the plain-text version.
+pub fn pasted(raw: Option<&str>, plain_len: usize, format: TextFormat, field: &Value) -> Result<String, String> {
+    let res: Value = raw.and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_else(|| serde_json::json!({"ok": false, "err": NO_RESPONSE}));
+    if !truthy_opt(res.get("ok")) {
+        return Err(res.get("err").filter(|v| crate::pyjson::truthy(v)).map(py_str)
+            .unwrap_or_else(|| "Pasting failed.".into()));
+    }
+    let kind = if res.get("how").and_then(|h| h.as_str()) == Some("text") {
+        "as plain text (the field has no formatting)".to_string()
+    } else {
+        format!("with {} formatting", format.as_str())
+    };
+    Ok(format!("Pasted {plain_len} characters {kind} into \u{201c}{}\u{201d}. Look at the page to check it.",
+               field_label(field)))
+}
+
+/// Watch steps whose arguments look irreversible (as `_do_watch` lists them for the guard prompt).
+pub fn sensitive_watch_steps(steps: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Array(list)) = steps else { return vec![] };
+    list.iter().take(12).filter_map(|s| {
+        let obj = s.as_object()?;
+        let action = obj.get("action")?.as_str()?.to_lowercase();
+        let args = obj.get("args").and_then(|a| a.as_object()).cloned().unwrap_or_default();
+        let args = Value::Object(args);
+        is_sensitive(&dumps(&args, Dumps::PY)).then(|| serde_json::json!({"action": action, "args": args}))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sensitive_words() {
+        for s in ["Buy now", "Place order", "check out", "Send", "DELETE account", "Post", "Confirm purchase"] {
+            assert!(is_sensitive(s), "{s}");
+        }
+        for s in ["canvas", "Next", "Sender info", "Posting guidelines", "Search"] {
+            assert!(!is_sensitive(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn toggle_flow() {
+        let t = "Clicked [2] \"Agree\".";
+        let before = json!(false);
+        match toggle_outcome(t, &before, Some(r#"{"ok":true,"state":true}"#), true, 0) {
+            Toggle::Finish(s) => assert!(s.contains("It is now checked (was unchecked)")),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(toggle_outcome(t, &before, Some(r#"{"ok":true,"state":false}"#), true, 0),
+                   Toggle::ReadAgain { delay_ms: 400 });
+        assert_eq!(toggle_outcome(t, &before, Some(r#"{"ok":true,"state":false}"#), true, 1),
+                   Toggle::ToggleAndRead { delay_ms: 350 });
+        match toggle_outcome(t, &before, Some(r#"{"ok":true,"state":false}"#), false, 1) {
+            Toggle::Finish(s) => assert!(s.contains("It is still unchecked")),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(toggle_outcome(t, &before, None, true, 0), Toggle::Finish(t.into()));
+        match toggle_outcome(t, &json!(true), Some(r#"{"ok":true,"state":true,"radio":true}"#), true, 0) {
+            Toggle::Finish(s) => assert!(s.ends_with("It is selected. The click worked.")),
+            o => panic!("{o:?}"),
+        }
+    }
+
+    #[test]
+    fn click_and_typing_texts() {
+        let info = click_info(Some(r#"{"ok":true,"x":200,"y":200.5,"good":true,"kind":"canvas","label":"canvas"}"#))
+            .unwrap();
+        assert_eq!(click_text(&info, None).unwrap(), "Clicked (200, 200.5) \"canvas\".");
+        assert_eq!(click_text(&info, Some(4)).unwrap(), "Clicked [4] \"canvas\".");
+        let sel = ClickInfo { kind: "select".into(), ..info };
+        assert_eq!(click_text(&sel, Some(1)), Err(DROPDOWN.into()));
+        assert_eq!(click_info(Some(r#"{"ok":false,"err":"gone"}"#)), Err("gone".into()));
+        assert_eq!(click_info(None), Err(CLICK_NO_RESPONSE.into()));
+        assert_eq!(type_failure(Some(r#"{"ok":false,"err":"password"}"#)), NO_PASSWORDS);
+        assert_eq!(focused_refusal(Some(&json!({"card": true})), false), Some(NO_CARDS.into()));
+        assert_eq!(focused_refusal(Some(&json!({"secret": true})), true), Some(NO_PASSWORDS.into()));
+        assert!(focused_refusal(None, false).unwrap().starts_with("Nothing has the keyboard to type"));
+        assert_eq!(focused_refusal(Some(&json!({"label": "Body"})), false), None);
+        assert_eq!(typed_focused("héllo", &json!({"label": ""}), true),
+                   "Typed 5 characters into the focused field \u{201c}field\u{201d} and pressed Enter.");
+        assert_eq!(unsupported_key("hello world"), "Unsupported key 'hello world'. press_key takes one key name \
+            (Enter, Tab, a, Control+A). To enter text use type {\"text\": \"...\"}: without an id it types into the \
+            field that has the keyboard.");
+        assert_eq!(unsupported_key("Control+Q"), "Unsupported key 'Control+Q'.");
+        assert_eq!(selected(Some(r#"{"ok":true,"chosen":"Two"}"#)), ("Selected \u{201c}Two\u{201d}.".into(), true));
+        assert_eq!(scrolled(false, Some(r#"{"y":600,"max":2000}"#)).unwrap(), "Scrolled down; now at 600px of 2000px.");
+        assert_eq!(extracted(Some(r#"{"title":"T","url":"https://u.test","text":"body"}"#), "").unwrap(),
+                   "Page text:\nSource: T (https://u.test)\nbody");
+        assert_eq!(waited(2.0), "Waited 2s.");
+        assert_eq!(watch_started("Price", 300.0).split(':').next().unwrap(), "Watcher \u{201c}Price\u{201d} started");
+    }
+
+    #[test]
+    fn watch_steps_checked() {
+        let steps = json!([{"action": "click", "args": {"target": "Refresh"}},
+                           {"action": "Click", "args": {"target": "Buy now"}}]);
+        assert_eq!(sensitive_watch_steps(Some(&steps)), vec![json!({"action": "click", "args": {"target": "Buy now"}})]);
+    }
+}
