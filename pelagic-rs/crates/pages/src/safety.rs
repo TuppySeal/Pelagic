@@ -66,8 +66,8 @@ small{{display:block;margin-top:18px;opacity:.75}}
 not sent anywhere.</small></details>
 </main><script nonce="{n}">{common}
 var U={url_js};
-$('#back').addEventListener('click',function(ev){{ev.preventDefault();ipc({{cmd:'unsafe_back'}});}});
-$('#go').addEventListener('click',function(ev){{ev.preventDefault();ipc({{cmd:'unsafe_continue',url:U}});}});
+$('#back').addEventListener('click',function(ev){{ev.preventDefault();pelagicIpc({{cmd:'unsafe_back'}});}});
+$('#go').addEventListener('click',function(ev){{ev.preventDefault();pelagicIpc({{cmd:'unsafe_continue',url:U}});}});
 $('#back').focus();
 </script></body></html>"##,
         csp = csp(&n),

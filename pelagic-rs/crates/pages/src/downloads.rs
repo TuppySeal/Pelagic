@@ -127,7 +127,7 @@ function status(d){{var got=d.received||0,total=d.total||0;
   case 'done':return ['Done',hs(total||got),d.host].filter(Boolean).join(' · ');
   case 'missing':return 'Removed from your computer';case 'cancelled':return 'Cancelled';
   default:return 'Failed'+(d.error?': '+d.error:'');}}}}
-function act(cmd,d){{ipc({{cmd:cmd,id:d.id}});}}
+function act(cmd,d){{pelagicIpc({{cmd:cmd,id:d.id}});}}
 function row(d){{var r=el('div','dl'),st=d.state,active=st==='running'||st==='paused';r.appendChild(el('div','fic',ext(d)));
  var t=el('div','txt'),n=el('div','name'+(st==='missing'||st==='cancelled'?' gone':''),nameOf(d));n.title=d.path||'';t.appendChild(n);
  t.appendChild(el('div','st',status(d)));
@@ -147,9 +147,9 @@ function render(){{var q=$('#q').value.trim().toLowerCase(),list=$('#list');list
  if(!shown.length){{list.appendChild(el('div','empty',L.length?'No downloads match your search.':'Files you download appear here.'));return;}}
  var card=el('section','card');shown.forEach(function(d){{card.appendChild(row(d));}});list.appendChild(card);}}
 $('#q').addEventListener('input',render);
-$('#ask').addEventListener('change',function(){{ipc({{cmd:'download_ask',value:this.checked}});}});
-$('#folder').addEventListener('click',function(){{ipc({{cmd:'downloads_open_folder'}});}});
-$('#clear').addEventListener('click',function(){{ipc({{cmd:'downloads_clear'}});L=L.filter(function(d){{return d.state==='running'||d.state==='paused';}});render();}});
+$('#ask').addEventListener('change',function(){{pelagicIpc({{cmd:'download_ask',value:this.checked}});}});
+$('#folder').addEventListener('click',function(){{pelagicIpc({{cmd:'downloads_open_folder'}});}});
+$('#clear').addEventListener('click',function(){{pelagicIpc({{cmd:'downloads_clear'}});L=L.filter(function(d){{return d.state==='running'||d.state==='paused';}});render();}});
 window.pelagicUpdate=function(u){{if(typeof u==='string')u=JSON.parse(u);if(!u)return;if(u.ask!==undefined)$('#ask').checked=!!u.ask;
  if(u.downloads)L=u.downloads;if(u.download){{var i=-1;L.forEach(function(d,j){{if(d.id===u.download.id)i=j;}});if(i>=0)L[i]=u.download;else L.unshift(u.download);}}
  if(u.downloads||u.download)render();}};

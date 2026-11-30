@@ -68,23 +68,23 @@ function inFolder(f){{return B.filter(function(b){{return folderOf(b)===f;}});}}
 function find(url){{for(var i=0;i<B.length;i++)if(B[i].url===url)return B[i];return null;}}
 function askName(title,text,cb){{modal({{title:title,fields:[{{name:'n',label:'Folder name',value:text||''}}],buttons:[{{label:'OK',value:'ok',cls:'primary'}}]}},
  function(v,f){{var n=f.n.trim().slice(0,40);if(n)cb(n);}});}}
-function addFolder(n){{if(n&&allFolders().indexOf(n)<0){{F=allFolders();F.push(n);ipc({{cmd:'folder_add',name:n}});}}return n;}}
-function move(url,f){{var b=find(url);if(!b||folderOf(b)===f)return;ipc({{cmd:'bookmark_move',url:url,folder:f}});if(f)b.folder=f;else delete b.folder;render();}}
-function remove(url){{ipc({{cmd:'bookmark_remove',url:url}});B=B.filter(function(b){{return b.url!==url;}});render();}}
+function addFolder(n){{if(n&&allFolders().indexOf(n)<0){{F=allFolders();F.push(n);pelagicIpc({{cmd:'folder_add',name:n}});}}return n;}}
+function move(url,f){{var b=find(url);if(!b||folderOf(b)===f)return;pelagicIpc({{cmd:'bookmark_move',url:url,folder:f}});if(f)b.folder=f;else delete b.folder;render();}}
+function remove(url){{pelagicIpc({{cmd:'bookmark_remove',url:url}});B=B.filter(function(b){{return b.url!==url;}});render();}}
 function edit(url){{var b=find(url);if(!b)return;var opts=[['','Bookmarks bar']].concat(allFolders().map(function(f){{return [f,f];}}),[[NEW,'New folder…']]);
  modal({{title:'Edit bookmark',fields:[{{name:'title',label:'Name',value:b.title}},{{name:'url',label:'URL',value:b.url}},
   {{name:'folder',label:'Folder',type:'select',options:opts,value:folderOf(b)}}],
   buttons:[{{label:'Save',value:'save',cls:'primary'}},{{label:'Remove',value:'remove',cls:'danger'}}]}},
  function(v,f){{if(v==='remove'){{remove(url);return;}}
   function save(folder){{var nu=f.url.trim();if(nu&&nu.indexOf('://')<0&&!/^(about|data):/i.test(nu))nu=normalizeUrl(nu);
-   ipc({{cmd:'bookmark_edit',url:url,title:f.title,new_url:nu,folder:folder}});
+   pelagicIpc({{cmd:'bookmark_edit',url:url,title:f.title,new_url:nu,folder:folder}});
    b.title=f.title.trim()||b.url;if(nu&&nu!==url&&!find(nu))b.url=nu;if(folder)b.folder=folder;else delete b.folder;render();}}
   if(f.folder===NEW)setTimeout(function(){{askName('New folder','',function(n){{save(addFolder(n));}});}},0);else save(f.folder);}});}}
 function renameFolder(old){{askName('Rename folder',old,function(n){{if(n===old||allFolders().indexOf(n)>=0)return;
- ipc({{cmd:'folder_rename',old:old,new:n}});F=allFolders().map(function(f){{return f===old?n:f;}});
+ pelagicIpc({{cmd:'folder_rename',old:old,new:n}});F=allFolders().map(function(f){{return f===old?n:f;}});
  B.forEach(function(b){{if(b.folder===old)b.folder=n;}});render();}});}}
 function deleteFolder(name){{var n=inFolder(name).length;
- function go(keep){{ipc({{cmd:'folder_delete',name:name,keep_bookmarks:keep}});F=allFolders().filter(function(f){{return f!==name;}});
+ function go(keep){{pelagicIpc({{cmd:'folder_delete',name:name,keep_bookmarks:keep}});F=allFolders().filter(function(f){{return f!==name;}});
   if(keep)B.forEach(function(b){{if(b.folder===name)delete b.folder;}});else B=B.filter(function(b){{return b.folder!==name;}});render();}}
  if(!n){{go(true);return;}}
  modal({{title:'Delete folder',text:'Delete the folder “'+name+'”? It has '+n+' bookmark'+(n!==1?'s':'')+'.',
@@ -92,7 +92,7 @@ function deleteFolder(name){{var n=inFolder(name).length;
 function section(name,label,items,isFolder){{var card=el('section','card'),h=el('h3');
  if(isFolder)h.appendChild(el('span','fi'));else h.appendChild(el('span','bar','★'));
  var fn=el('span','fn',label);fn.title=label;h.appendChild(fn);h.appendChild(el('span','cnt',String(inFolder(name).length)));
- if(isFolder){{[['Open all',function(){{ipc({{cmd:'bookmark_open_all',folder:name}});}}],['Rename…',function(){{renameFolder(name);}}],['Delete',function(){{deleteFolder(name);}}]]
+ if(isFolder){{[['Open all',function(){{pelagicIpc({{cmd:'bookmark_open_all',folder:name}});}}],['Rename…',function(){{renameFolder(name);}}],['Delete',function(){{deleteFolder(name);}}]]
   .forEach(function(p){{var b=el('button','hb',p[0]);b.addEventListener('click',p[1]);h.appendChild(b);}});}}
  card.appendChild(h);
  card.addEventListener('dragover',function(ev){{if(ev.dataTransfer.types.indexOf('text/x-pelagic-bookmark')>=0){{ev.preventDefault();card.classList.add('drop');}}}});

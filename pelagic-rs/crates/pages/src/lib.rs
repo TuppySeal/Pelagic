@@ -203,15 +203,15 @@ pub(crate) fn favicon_link() -> String {
     format!("<link rel=\"icon\" href=\"data:image/svg+xml,{}\">", enc.replace(' ', "%20"))
 }
 
-/// JS shared by every page: `ipc(msg)`, `$(sel)`, `el(tag, cls, text)`, a `modal()` dialog and `normalizeUrl`.
+/// JS shared by every page: `pelagicIpc(msg)`, `$(sel)`, `el(tag, cls, text)`, a `modal()` dialog and `normalizeUrl`.
 pub(crate) const COMMON_JS: &str = r#"
-function ipc(m){try{window.ipc.postMessage(JSON.stringify(m));}catch(e){console.warn('pelagic ipc unavailable',m);}}
+function pelagicIpc(m){try{window.ipc.postMessage(JSON.stringify(m));}catch(e){console.warn('pelagic ipc unavailable',m);}}
 function $(s,r){return (r||document).querySelector(s);}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function hostOf(u){var m=/^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?(\[[^\]]*\]|[^:\/?#]*)/i.exec(u||'');var h=m?m[1].toLowerCase():(u||'');return h.replace(/^www\./,'');}
 function normalizeUrl(t){t=(t||'').trim();if(!t)return '';return /^[a-z][a-z0-9+.-]*:/i.test(t)?t:'https://'+t;}
 function safeHref(u){return /^(https?|ftp|file):/i.test(u||'');}
-function openUrl(u,ev){ipc({cmd:'open',url:u,new_tab:!!(ev&&(ev.ctrlKey||ev.metaKey||ev.button===1))});}
+function openUrl(u,ev){pelagicIpc({cmd:'open',url:u,new_tab:!!(ev&&(ev.ctrlKey||ev.metaKey||ev.button===1))});}
 function linkTo(a,u){a.href=safeHref(u)?u:'#';a.addEventListener('click',function(ev){ev.preventDefault();openUrl(u,ev);});
  a.addEventListener('auxclick',function(ev){if(ev.button===1){ev.preventDefault();openUrl(u,ev);}});}
 /* modal({title, text, fields:[{name,label,value,type:'text'|'select',options:[[value,label]]}], buttons:[{label,value,cls}]}, cb(value, fields))
@@ -315,7 +315,7 @@ input[type=checkbox]{{accent-color:#2FB3B4}}
 <main>{body}</main>
 <script nonce="{n}">{common}
 document.querySelectorAll('[data-nav]').forEach(function(a){{a.addEventListener('click',function(ev){{ev.preventDefault();
- if(!a.classList.contains('on'))ipc({{cmd:'open',url:a.getAttribute('data-nav'),new_tab:false}});}});}});
+ if(!a.classList.contains('on'))pelagicIpc({{cmd:'open',url:a.getAttribute('data-nav'),new_tab:false}});}});}});
 function icon(item){{var s=el('span','ic');if(item.icon){{var i=el('img');i.src=item.icon;i.alt='';s.appendChild(i);}}
  else s.textContent=((item.title||hostOf(item.url)||'?').charAt(0)||'?').toUpperCase();return s;}}
 {script}</script></body></html>"#,
@@ -421,5 +421,26 @@ mod dump {
         let art = ReaderArticle { ok: true, title: "Tides".into(), site: "Ocean News".into(), byline: "Ann".into(), url: "https://news.example/tides".into(),
             html: "<p>The tide rises.</p><blockquote>Quote</blockquote><pre>code</pre>".into(), words: 600 };
         std::fs::write(dir.join("reader.html"), reader_page(&art, &ReaderPrefs::default())).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod global_name_tests {
+    /// wry defines a non-configurable `window.ipc`; a page script declaring its own global `ipc` fails to load.
+    #[test]
+    fn no_page_redeclares_window_ipc() {
+        let s = crate::start::StartEnv::default();
+        let pages = [
+            crate::start_page(&Default::default(), &[], &s),
+            crate::history_page(&[]),
+            crate::bookmarks_page(&[], &[]),
+            crate::downloads_page(&[], false),
+            crate::unsafe_site_page("https://x.test/", crate::UnsafeKind::Phishing),
+        ];
+        for p in pages {
+            for bad in ["function ipc(", "var ipc", "let ipc", "const ipc"] {
+                assert!(!p.contains(bad), "a page declares a global named ipc ({bad})");
+            }
+        }
     }
 }

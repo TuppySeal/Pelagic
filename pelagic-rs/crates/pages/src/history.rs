@@ -56,12 +56,12 @@ function render(){{var q=$('#q').value.trim().toLowerCase(),list=$('#list');list
   card.appendChild(row);shown++;}});
  if(!shown)list.appendChild(el('div','empty',q?'No history matches your search.':'Nothing here yet.'));upd();}}
 function upd(){{$('#del').disabled=!Object.keys(selected).length;}}
-function del(urls){{if(!urls.length)return;ipc({{cmd:'history_delete',urls:urls}});var gone={{}};urls.forEach(function(u){{gone[u]=1;delete selected[u];}});
+function del(urls){{if(!urls.length)return;pelagicIpc({{cmd:'history_delete',urls:urls}});var gone={{}};urls.forEach(function(u){{gone[u]=1;delete selected[u];}});
  E=E.filter(function(e){{return !gone[e.url];}});render();}}
 $('#q').addEventListener('input',render);
 $('#del').addEventListener('click',function(){{del(Object.keys(selected));}});
 $('#clear').addEventListener('click',function(){{modal({{title:'Clear history',text:"Delete all of Pelagic's browsing history?",
- buttons:[{{label:'Clear all history',value:'yes',cls:'danger'}}]}},function(){{ipc({{cmd:'history_clear'}});E=[];selected={{}};render();}});}});
+ buttons:[{{label:'Clear all history',value:'yes',cls:'danger'}}]}},function(){{pelagicIpc({{cmd:'history_clear'}});E=[];selected={{}};render();}});}});
 window.pelagicUpdate=function(u){{if(typeof u==='string')u=JSON.parse(u);if(u&&u.entries){{E=u.entries;render();}}}};
 render();"#,
         data = js_data(entries)

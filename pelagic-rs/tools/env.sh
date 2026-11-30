@@ -1,7 +1,13 @@
-# Source this before cargo on Windows with the GNU Rust toolchain:  . tools/env.sh
-# The GNU toolchain's own dlltool needs an assembler it doesn't ship, so a copy of llvm-ar named dlltool.exe
-# (llvm-ar acts as llvm-dlltool under that name) goes first on PATH. Needs: rustup component add llvm-tools
-TC="$HOME/.rustup/toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/x86_64-pc-windows-gnu/bin"
-SHIM="$HOME/.cargo/pelagic-shim"
-if [ ! -f "$SHIM/dlltool.exe" ] && [ -f "$TC/llvm-ar.exe" ]; then mkdir -p "$SHIM" && cp "$TC/llvm-ar.exe" "$SHIM/dlltool.exe"; fi
-export PATH="$SHIM:$HOME/.cargo/bin:$TC/self-contained:$PATH"
+# Source this before cargo on Windows:  . tools/env.sh
+# Builds use the x86_64-pc-windows-gnullvm target with the llvm-mingw toolchain (clang, lld, llvm-dlltool):
+#   rustup target add x86_64-pc-windows-gnullvm
+#   unzip llvm-mingw-<ver>-ucrt-x86_64.zip (github.com/mstorsjo/llvm-mingw) into ~/.cargo/
+# The plain rustup GNU toolchain lacks an assembler for dlltool, and its exes crash at start.
+LM="$(ls -d "$HOME"/.cargo/llvm-mingw-*-ucrt-x86_64 2>/dev/null | sort | tail -1)"
+export PATH="$LM/bin:$HOME/.cargo/bin:$PATH"
+export CARGO_BUILD_TARGET=x86_64-pc-windows-gnullvm
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
+export CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang
+export AR_x86_64_pc_windows_gnullvm=llvm-ar
+# build scripts and proc-macros still run on the host (x86_64-pc-windows-gnu): link those with rustup's own gcc
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$HOME/.rustup/toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained/x86_64-w64-mingw32-gcc.exe"

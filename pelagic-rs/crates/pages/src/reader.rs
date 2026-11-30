@@ -200,13 +200,13 @@ function apply(){{var t=T[P.reader_theme]||T.dark,r=document.documentElement.sty
  r.setProperty('--size',P.reader_size+'px');r.setProperty('--font',P.reader_font==='sans'?"'Segoe UI',sans-serif":"Georgia,'Times New Roman',serif");
  document.querySelectorAll('[data-act^="theme-"]').forEach(function(b){{b.classList.toggle('on',b.getAttribute('data-act')==='theme-'+P.reader_theme);}});
  $('[data-act=font]').textContent=P.reader_font==='sans'?'Serif':'Sans';}}
-function save(){{apply();ipc({{cmd:'reader_prefs',prefs:P}});}}
+function save(){{apply();pelagicIpc({{cmd:'reader_prefs',prefs:P}});}}
 document.querySelectorAll('[data-act]').forEach(function(b){{b.addEventListener('click',function(){{var a=b.getAttribute('data-act');
- if(a==='exit')ipc({{cmd:'reader_exit',url:SRC}});else if(a==='summarize')ipc({{cmd:'reader_summarize',url:SRC}});
+ if(a==='exit')pelagicIpc({{cmd:'reader_exit',url:SRC}});else if(a==='summarize')pelagicIpc({{cmd:'reader_summarize',url:SRC}});
  else if(a==='bigger'||a==='smaller'){{P.reader_size=Math.max(13,Math.min(32,P.reader_size+(a==='bigger'?1:-1)));save();}}
  else if(a==='font'){{P.reader_font=P.reader_font==='sans'?'serif':'sans';save();}}
  else if(a.indexOf('theme-')===0){{P.reader_theme=a.slice(6);save();}}}});}});
-document.addEventListener('keydown',function(ev){{if(ev.key==='F9'){{ev.preventDefault();ipc({{cmd:'reader_exit',url:SRC}});}}}});
+document.addEventListener('keydown',function(ev){{if(ev.key==='F9'){{ev.preventDefault();pelagicIpc({{cmd:'reader_exit',url:SRC}});}}}});
 window.pelagicUpdate=function(u){{if(typeof u==='string')u=JSON.parse(u);if(u&&u.prefs){{for(var k in u.prefs)P[k]=u.prefs[k];apply();}}}};
 apply();
 </script></body></html>"#,
