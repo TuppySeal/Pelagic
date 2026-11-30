@@ -1,0 +1,135 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Pelagic</title>
+<style>
+:root{--bg:#0f1720;--tab:#16212c;--tab-on:#223142;--fg:#e8eef4;--muted:#93a4b5;--accent:#2FB3B4;--field:#0b131b}
+*{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+font:13px/1.2 "Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
+#tabs{display:flex;align-items:flex-end;height:36px;padding:4px 6px 0;gap:3px;overflow-x:auto;scrollbar-width:none}
+.tab{flex:0 1 220px;min-width:90px;height:32px;display:flex;align-items:center;gap:6px;padding:0 8px 0 10px;
+background:var(--tab);border-radius:8px 8px 0 0;cursor:default;position:relative}
+.tab.on{background:var(--tab-on)} .tab:hover:not(.on){background:#1b2835}
+.tab .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .x{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;color:var(--muted);font-size:14px}
+.tab .x:hover{background:#ffffff22;color:#fff}
+.tab .spin{width:10px;height:10px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;
+animation:s .8s linear infinite;flex:none} @keyframes s{to{transform:rotate(360deg)}}
+.tab.group{box-shadow:inset 0 2px 0 var(--gc)}
+#new{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;font-size:18px;color:var(--muted);flex:none;margin-bottom:2px}
+#new:hover{background:#ffffff18;color:#fff}
+#bar{display:flex;align-items:center;gap:4px;height:40px;padding:0 8px;background:var(--tab-on)}
+button{background:none;border:0;color:var(--fg);width:30px;height:30px;border-radius:6px;font-size:16px;cursor:default;flex:none}
+button:hover{background:#ffffff18} button:disabled{opacity:.35}
+#addr{flex:1;height:30px;border-radius:15px;border:1px solid #2b3b4c;background:var(--field);color:var(--fg);
+padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-select:text}
+#addr:focus{border-color:var(--accent)}
+#star.on{color:#f5c84c}
+#shield{font-size:12px;width:auto;padding:0 8px;color:var(--muted)}
+#marks{display:flex;align-items:center;gap:2px;height:28px;padding:0 8px;background:var(--tab-on);border-top:1px solid #ffffff10;overflow:hidden}
+#marks a{color:var(--fg);text-decoration:none;padding:4px 8px;border-radius:5px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+#marks a:hover{background:#ffffff18} #marks .empty{color:var(--muted);padding:0 6px}
+</style></head><body>
+<div id="tabs"><div id="new" title="New tab (Ctrl+T)">+</div></div>
+<div id="bar">
+  <button id="back" title="Back (Alt+Left)">&#8592;</button>
+  <button id="fwd" title="Forward (Alt+Right)">&#8594;</button>
+  <button id="reload" title="Reload (Ctrl+R)">&#8635;</button>
+  <button id="home" title="Home">&#8962;</button>
+  <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+  <datalist id="sugg"></datalist>
+  <button id="star" title="Bookmark this page (Ctrl+D)">&#9734;</button>
+  <button id="shield" title="Ads and trackers blocked on this page"></button>
+  <button id="hist" title="History (Ctrl+H)">&#128337;</button>
+  <button id="bms" title="Bookmarks (Ctrl+Shift+O)">&#128278;</button>
+  <button id="dls" title="Downloads (Ctrl+J)">&#11015;</button>
+  <button id="set" title="Settings">&#9881;</button>
+</div>
+<div id="marks"></div>
+<script>
+const send = (cmd, extra) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, extra || {})));
+const $ = (id) => document.getElementById(id);
+let state = {tabs: []}, editing = false, suggestTimer = 0;
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+window.render = (s) => {
+  state = s;
+  const strip = $('tabs');
+  strip.querySelectorAll('.tab').forEach(e => e.remove());
+  for (const t of s.tabs) {
+    const d = document.createElement('div');
+    d.className = 'tab' + (t.active ? ' on' : '') + (t.group ? ' group' : '');
+    if (t.group) d.style.setProperty('--gc', t.group);
+    d.title = t.title + '\n' + t.url;
+    d.innerHTML = (t.loading ? '<span class="spin"></span>' : '') + '<span class="t">' + esc(t.title || 'New tab') +
+      '</span><span class="x" title="Close tab (Ctrl+W)">&times;</span>';
+    d.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); send('close', {id: t.id}); } };
+    d.onclick = (e) => { if (e.target.classList.contains('x')) send('close', {id: t.id}); else send('select', {id: t.id}); };
+    strip.insertBefore(d, $('new'));
+  }
+  if (!editing) $('addr').value = s.url || '';
+  $('back').disabled = !s.canBack; $('fwd').disabled = !s.canForward;
+  $('star').className = s.bookmarked ? 'on' : ''; $('star').innerHTML = s.bookmarked ? '&#9733;' : '&#9734;';
+  $('star').disabled = !s.canBookmark;
+  $('shield').textContent = s.blocked ? ('⛨ ' + s.blocked) : '';
+  $('shield').style.display = s.blocked ? '' : 'none';
+  const m = $('marks');
+  m.style.display = s.barVisible ? 'flex' : 'none';
+  m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with ☆ show here</span>';
+  for (const b of s.bookmarks || []) {
+    const a = document.createElement('a');
+    a.href = '#'; a.textContent = b.title || b.url; a.title = b.url;
+    a.onclick = (e) => { e.preventDefault(); send('open', {url: b.url, newTab: e.ctrlKey}); };
+    a.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); send('open', {url: b.url, newTab: true}); } };
+    m.appendChild(a);
+  }
+};
+window.suggestions = (items) => {
+  $('sugg').innerHTML = items.map(([u, t]) => '<option value="' + esc(u) + '">' + esc(t) + '</option>').join('');
+};
+window.focusAddress = () => { const a = $('addr'); a.focus(); a.select(); };
+
+$('new').onclick = () => send('new_tab');
+$('back').onclick = () => send('back');
+$('fwd').onclick = () => send('forward');
+$('reload').onclick = () => send('reload');
+$('home').onclick = () => send('home');
+$('star').onclick = () => send('bookmark');
+$('shield').onclick = () => send('adblock_toggle');
+$('hist').onclick = () => send('open', {url: 'pelagic://history', newTab: true});
+$('bms').onclick = () => send('open', {url: 'pelagic://bookmarks', newTab: true});
+$('dls').onclick = () => send('open', {url: 'pelagic://downloads', newTab: true});
+$('set').onclick = () => send('open', {url: 'pelagic://settings', newTab: true});
+const addr = $('addr');
+addr.onfocus = () => { editing = true; setTimeout(() => addr.select(), 0); };
+addr.onblur = () => { editing = false; addr.value = state.url || ''; };
+addr.oninput = () => { clearTimeout(suggestTimer); suggestTimer = setTimeout(() => send('suggest', {text: addr.value}), 80); };
+addr.onkeydown = (e) => {
+  if (e.key === 'Enter') { send('navigate', {text: addr.value, newTab: e.altKey}); editing = false; addr.blur(); }
+  if (e.key === 'Escape') { addr.value = state.url || ''; addr.blur(); send('focus_page'); }
+};
+document.addEventListener('keydown', (e) => {
+  const k = shortcut(e);
+  if (k) { e.preventDefault(); send('key', {key: k}); }
+});
+function shortcut(e) {
+  const c = e.ctrlKey, s = e.shiftKey, k = e.key.toLowerCase();
+  if (c && s && k === 't') return 'reopen';
+  if (c && s && k === 'o') return 'bookmarks';
+  if (c && k === 't') return 'new_tab';
+  if (c && k === 'w') return 'close';
+  if (c && k === 'l') return 'address';
+  if (c && k === 'r' || e.key === 'F5') return 'reload';
+  if (c && k === 'd') return 'bookmark';
+  if (c && k === 'h') return 'history';
+  if (c && k === 'j') return 'downloads';
+  if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
+  if (e.altKey && e.key === 'ArrowLeft') return 'back';
+  if (e.altKey && e.key === 'ArrowRight') return 'forward';
+  if (e.key === 'F12') return 'devtools';
+  if (c && (k === '=' || k === '+')) return 'zoom_in';
+  if (c && k === '-') return 'zoom_out';
+  if (c && k === '0') return 'zoom_reset';
+  return '';
+}
+window.__shortcut = shortcut;
+send('ready');
+</script></body></html>

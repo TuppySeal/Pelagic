@@ -1,0 +1,281 @@
+//! Serves Pelagic's own pages (pelagic://start, history, bookmarks, downloads, settings, blocked) and handles the
+//! commands they send. The HTML comes from the `pages` and `netfilter` crates; this module feeds them app data.
+
+use crate::store::{SEARCH_ENGINES, Store};
+use crate::{App, DownloadItem, bytes_response, html_response, not_found};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+use wry::http::{Request, Response};
+
+pub enum Effect {
+    None,
+    Open { url: String, new_tab: bool },
+    Render,
+    Layout,
+    /// Re-render open internal pages with this name (their data changed).
+    Refresh(&'static str),
+}
+
+pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>>, req: &Request<Vec<u8>>)
+             -> Response<Cow<'static, [u8]>> {
+    let path = req.uri().path().trim_start_matches('/').trim_end_matches('/').to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
+    let name = if path.is_empty() { "start".to_string() } else { path };
+    if let Some((bytes, mime)) = pages::asset(&name) {
+        return bytes_response(bytes, mime);
+    }
+    let store = store.lock().unwrap();
+    let html = match name.as_str() {
+        "start" | "newtab" => start_page(&store),
+        "history" => pages::history_page(&history_rows(&store)),
+        "bookmarks" => {
+            let marks: Vec<pages::Bookmark> = store.bookmarks.iter().map(|b| pages::Bookmark {
+                url: b.url.clone(), title: b.title.clone(), folder: b.folder.clone(), icon: None }).collect();
+            pages::bookmarks_page(&marks, &store.folders)
+        }
+        "downloads" => pages::downloads_page(&download_rows(&downloads.lock().unwrap()), store.get_bool("download_ask", false)),
+        "settings" => settings_page(&store),
+        "blocked" => {
+            let q = parse_query(&query);
+            netfilter::blocklist::build_page(q.get("host").map(String::as_str).unwrap_or(""),
+                                             q.get("domain").map(String::as_str).unwrap_or(""))
+        }
+        _ => return not_found(),
+    };
+    html_response(html)
+}
+
+pub fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
+    q.split('&').filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_string(), urlencoding::decode(&v.replace('+', " ")).map(|c| c.to_string()).unwrap_or_default()))
+        .collect()
+}
+
+fn home_settings(store: &Store) -> pages::HomeSettings {
+    serde_json::from_value(Value::Object(store.settings.clone())).unwrap_or_default()
+}
+
+fn start_page(store: &Store) -> String {
+    let settings = home_settings(store);
+    let tiles = if settings.home_shortcuts_mode == "most_visited" {
+        pages::most_visited(&history_rows(store), 8)
+    } else {
+        settings.home_shortcuts.clone()
+    };
+    let key = store.get_str("search_engine");
+    let engine_name = SEARCH_ENGINES.iter().find(|e| e.0 == key).map(|e| e.1).unwrap_or("DuckDuckGo").to_string();
+    pages::start_page(&settings, &tiles, &pages::StartEnv { engine_name, background_url: None })
+}
+
+fn history_rows(store: &Store) -> Vec<pages::HistoryEntry> {
+    store.history.iter().map(|e| pages::HistoryEntry {
+        url: e.url.clone(), title: e.title.clone(), visits: e.visits as i64, last: e.last, icon: None }).collect()
+}
+
+fn download_rows(d: &[DownloadItem]) -> Vec<pages::Download> {
+    d.iter().rev().map(|i| {
+        let state = match i.state.as_str() {
+            "downloading" => pages::DownloadState::Running,
+            "failed" => pages::DownloadState::Failed,
+            _ if !std::path::Path::new(&i.path).exists() => pages::DownloadState::Missing,
+            _ => pages::DownloadState::Done,
+        };
+        let total = std::fs::metadata(&i.path).map(|m| m.len()).unwrap_or(0);
+        pages::Download {
+            id: i.id as u64,
+            url: i.url.clone(),
+            file: std::path::Path::new(&i.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            path: i.path.clone(),
+            host: i.url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("").to_string(),
+            received: total,
+            total,
+            state,
+            time: i.started,
+            ..Default::default()
+        }
+    }).collect()
+}
+
+fn esc(s: &str) -> String {
+    pages::escape(s)
+}
+
+fn settings_page(store: &Store) -> String {
+    let opts: String = SEARCH_ENGINES.iter().map(|(k, n, _)| format!(
+        "<option value={k} {s}>{n}</option>", s = if store.get_str("search_engine") == *k { "selected" } else { "" })).collect();
+    let checked = |k: &str, d: bool| if store.get_bool(k, d) { "checked" } else { "" };
+    let lines = |k: &str| store.get(k).as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    let proxy = store.get("proxy");
+    let p = |k: &str| esc(proxy.get(k).and_then(|v| v.as_str()).unwrap_or(""));
+    let mode = proxy.get("mode").and_then(|v| v.as_str()).unwrap_or("system").to_string();
+    let modes: String = [("system", "Use the computer's settings (and any VPN app)"), ("direct", "No proxy"),
+                         ("http", "HTTP proxy"), ("socks5", "SOCKS5 proxy (VPN services, Tor)")]
+        .iter().map(|(k, n)| format!("<option value={k} {s}>{n}</option>", s = if mode == *k { "selected" } else { "" })).collect();
+    format!(r#"<!doctype html><html><head><meta charset=utf-8><title>Settings</title><style>
+body{{margin:0;background:#0f1720;color:#e8eef4;font:14px/1.5 'Segoe UI',system-ui,sans-serif}}
+main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#9ccaf5}}
+input,select,textarea{{background:#0b131b;color:#e8eef4;border:1px solid #2b3b4c;border-radius:6px;padding:5px 8px;font:inherit}}
+textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{{display:block;margin:6px 0}}
+</style></head><body><main><h1>Settings</h1>
+<h2>General</h2>
+<label>Search engine <select data-k=search_engine>{opts}</select></label>
+<label>Home page <input data-k=home value="{home}" placeholder="pelagic://start"></label>
+<label><input type=checkbox data-k=bookmarks_bar {bar}> Show the bookmarks bar</label>
+<label><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
+<h2>Ads and blocked domains</h2>
+<label><input type=checkbox data-k=adblock {ad}> Block ads and trackers (EasyList and EasyPrivacy)</label>
+<label><input type=checkbox data-k=domain_block {db}> Block these domains and their subdomains everywhere (like Pi-hole)</label>
+<textarea data-k=blocked_domains data-lines placeholder="example.com">{blocked}</textarea>
+<div class=muted>Blocklists to download (hosts files or domain lists), one address per line:</div>
+<textarea data-k=blocklist_urls data-lines placeholder="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">{lists}</textarea>
+<div class=muted>Never block:</div>
+<textarea data-k=allowed_domains data-lines>{allowed}</textarea>
+<h2>Proxy and VPN</h2>
+<label>Connection <select id=pmode>{modes}</select></label>
+<label>Server <input id=phost value="{phost}" placeholder="127.0.0.1"> Port <input id=pport value="{pport}" size=6 placeholder="1080"></label>
+<div class=muted>Takes effect when Pelagic restarts. A VPN app on this computer already covers Pelagic with the first choice.</div>
+</main><script>
+const send=(cmd,x)=>window.ipc.postMessage(JSON.stringify(Object.assign({{cmd}},x||{{}})));
+document.querySelectorAll('[data-k]').forEach(el=>el.addEventListener('change',()=>{{
+  let v = el.type==='checkbox' ? el.checked : el.value;
+  if (el.hasAttribute('data-lines')) v = el.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  send('set',{{key:el.dataset.k,value:v}});
+}}));
+const proxy=()=>send('set',{{key:'proxy',value:{{mode:pmode.value,host:phost.value.trim(),port:pport.value.trim()}}}});
+[pmode,phost,pport].forEach(e=>e.addEventListener('change',proxy));
+</script></body></html>"#,
+        home = esc(&store.get_str("home")), bar = checked("bookmarks_bar", true), ask = checked("download_ask", false),
+        ad = checked("adblock", true), db = checked("domain_block", true),
+        blocked = esc(&lines("blocked_domains")), lists = esc(&lines("blocklist_urls")), allowed = esc(&lines("allowed_domains")),
+        phost = p("host"), pport = p("port"))
+}
+
+/// Commands from Pelagic's own pages (the caller has already checked the page is one of ours).
+pub fn handle(app: &mut App, msg: &Value) -> Effect {
+    let cmd = msg["cmd"].as_str().unwrap_or("");
+    let s = |k: &str| msg[k].as_str().unwrap_or("").to_string();
+    let new_tab = msg["new_tab"].as_bool().or(msg["newTab"].as_bool()).unwrap_or(false);
+    let mut store = app.store.lock().unwrap();
+    match cmd {
+        "search" => {
+            let q = s("query");
+            if q.trim().is_empty() { return Effect::None; }
+            Effect::Open { url: store.search_url(q.trim()), new_tab: false }
+        }
+        "open" => Effect::Open { url: s("url"), new_tab },
+        "open_settings" => Effect::Open { url: "pelagic://settings".into(), new_tab: true },
+        // start page
+        "shortcut_add" | "shortcut_set" | "shortcut_remove" => {
+            let mut list: Vec<Value> = store.get("home_shortcuts").as_array().cloned().unwrap_or_default();
+            let index = msg["index"].as_u64().map(|i| i as usize);
+            let item = json!({"title": s("title"), "url": pages::normalize_url(&s("url"))});
+            match (cmd, index) {
+                ("shortcut_add", _) if list.len() < pages::MAX_SHORTCUTS && !s("url").trim().is_empty() => list.push(item),
+                ("shortcut_set", Some(i)) if i < list.len() => list[i] = item,
+                ("shortcut_remove", Some(i)) if i < list.len() => { list.remove(i); }
+                _ => return Effect::None,
+            }
+            store.set("home_shortcuts", Value::Array(list));
+            Effect::Refresh("start")
+        }
+        "home_save" => {
+            if let Value::Object(map) = &msg["settings"] {
+                for (k, v) in map {
+                    if k.starts_with("home_") {
+                        store.settings.insert(k.clone(), v.clone());
+                    }
+                }
+                store.save_settings();
+            }
+            Effect::Refresh("start")
+        }
+        // history
+        "history_delete" => {
+            for u in msg["urls"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+                store.remove_history(u);
+            }
+            Effect::None
+        }
+        "history_remove" => { store.remove_history(&s("url")); Effect::None }
+        "history_clear" => { store.clear_history(); Effect::None }
+        // bookmarks
+        "bookmark_remove" => { store.remove_bookmark(&s("url")); Effect::Render }
+        "bookmark_edit" => {
+            store.edit_bookmark(&s("url"), msg["title"].as_str(), msg["folder"].as_str(), msg["new_url"].as_str());
+            Effect::Render
+        }
+        "bookmark_move" => { store.edit_bookmark(&s("url"), None, Some(&s("folder")), None); Effect::Render }
+        "bookmark_open_all" => {
+            let folder = s("folder");
+            let urls: Vec<String> = store.bookmarks.iter()
+                .filter(|b| b.folder.as_deref().unwrap_or("") == folder).map(|b| b.url.clone()).collect();
+            drop(store);
+            for u in urls {
+                app.open(&u, true);
+            }
+            Effect::None
+        }
+        "folder_add" => { store.add_folder(&s("name")); Effect::None }
+        "folder_rename" => { store.rename_folder(&s("old"), &s("new")); Effect::Render }
+        "folder_delete" => { store.delete_folder(&s("name"), msg["keep_bookmarks"].as_bool().unwrap_or(true)); Effect::Render }
+        // downloads
+        "download_open" | "download_show" | "download_folder" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            if let Some(p) = app.downloads.lock().unwrap().iter().find(|d| d.id == id).map(|d| d.path.clone()) {
+                open_path(&p, cmd != "download_open");
+            }
+            Effect::None
+        }
+        "download_retry" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            let url = app.downloads.lock().unwrap().iter().find(|d| d.id == id).map(|d| d.url.clone());
+            url.map(|u| Effect::Open { url: u, new_tab: true }).unwrap_or(Effect::None)
+        }
+        "download_remove" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            app.downloads.lock().unwrap().retain(|d| d.id != id);
+            Effect::None
+        }
+        "downloads_clear" => { app.downloads.lock().unwrap().retain(|d| d.state == "downloading"); Effect::Refresh("downloads") }
+        "downloads_open_folder" => {
+            if let Some(d) = dirs::download_dir() { open_path(&d.to_string_lossy(), false); }
+            Effect::None
+        }
+        "download_ask" => { store.set("download_ask", Value::Bool(msg["value"].as_bool().unwrap_or(false))); Effect::None }
+        // settings page
+        "set" => {
+            let key = s("key");
+            let allowed = key.starts_with("home") || matches!(key.as_str(), "search_engine" | "bookmarks_bar" | "download_ask"
+                | "adblock" | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls" | "proxy");
+            if !allowed { return Effect::None; }
+            store.set(&key, msg["value"].clone());
+            drop(store);
+            if matches!(key.as_str(), "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls") {
+                app.refresh_domains();
+            }
+            if key == "bookmarks_bar" { Effect::Layout } else { Effect::Render }
+        }
+        _ => Effect::None,
+    }
+}
+
+fn open_path(path: &str, reveal: bool) {
+    #[cfg(windows)]
+    {
+        let _ = if reveal {
+            std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn()
+        } else {
+            std::process::Command::new("explorer").arg(path).spawn()
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let target = if reveal {
+            std::path::Path::new(path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+        } else {
+            path.to_string()
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+}
