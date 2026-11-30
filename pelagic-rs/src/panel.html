@@ -1,0 +1,87 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Pelagic AI</title>
+<style>
+:root{--bg:#121c26;--card:#18242f;--fg:#e8eef4;--muted:#93a4b5;--accent:#2FB3B4;--line:#2b3b4c}
+*{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;border-left:1px solid var(--line)}
+header{padding:8px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center}
+label.l{color:var(--muted);font-size:12px}
+select,input,textarea,button{font:inherit;color:var(--fg);background:#0b131b;border:1px solid var(--line);border-radius:6px}
+select,input{padding:4px 6px;width:100%} button{padding:5px 10px;cursor:default} button:hover{border-color:var(--accent)}
+#log{flex:1;overflow:auto;padding:8px 10px}
+.msg{margin:8px 0;padding:8px 10px;border-radius:8px;background:var(--card);white-space:pre-wrap;word-wrap:break-word}
+.msg.you{background:#1d3a4a} .msg.err{background:#4a1f1f} .msg.step{background:none;padding:0 10px;color:var(--muted);font-size:12px}
+.who{font-size:11px;color:var(--muted);margin-bottom:2px}
+#core{display:flex;gap:6px;align-items:center;padding:0 8px 6px}
+#core select{flex:1}
+#opts{padding:0 8px 6px;color:var(--muted);font-size:12px;display:flex;gap:12px;flex-wrap:wrap}
+#usage{padding:0 10px 4px;color:var(--muted);font-size:11px;min-height:15px}
+footer{padding:8px;border-top:1px solid var(--line);display:flex;gap:6px;align-items:flex-end}
+#in{flex:1;resize:none;height:56px;padding:6px 8px}
+#send{background:var(--accent);border-color:var(--accent);color:#04181a;font-weight:600}
+</style></head><body>
+<header>
+  <label class="l" for="prov">Provider</label><select id="prov"></select>
+  <label class="l" for="model">Model</label><input id="model" spellcheck="false">
+</header>
+<div id="core">
+  <label><input type="checkbox" id="coreOn"> Always-on</label>
+  <select id="coreSet" title="Which set of always-on instructions to use"></select>
+  <button id="coreEdit" title="Edit instruction sets">Edit…</button>
+</div>
+<div id="opts">
+  <label title="Send only your message and always-on instructions"><input type="checkbox" id="noctx"> No context</label>
+  <label title="Send the text of the page you're on"><input type="checkbox" id="pagectx" checked> Read this page</label>
+  <label><input type="checkbox" id="agent" checked> Agent (act in the browser)</label>
+</div>
+<div id="log"></div>
+<div id="usage"></div>
+<footer>
+  <textarea id="in" placeholder="Ask anything, or describe a task…"></textarea>
+  <div style="display:flex;flex-direction:column;gap:4px"><button id="send">Send</button><button id="stop" disabled>Stop</button><button id="clear" title="Clear the conversation">Clear</button></div>
+</footer>
+<script>
+const send = (cmd, x) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, x || {})));
+const $ = (id) => document.getElementById(id);
+let busy = false;
+function add(who, text, cls) {
+  const d = document.createElement('div'); d.className = 'msg ' + (cls || '');
+  if (cls !== 'step') { const w = document.createElement('div'); w.className = 'who'; w.textContent = who; d.appendChild(w); }
+  const t = document.createElement('div'); t.textContent = text; d.appendChild(t);
+  $('log').appendChild(d); $('log').scrollTop = 1e9;
+}
+window.panel = {
+  init(s) {
+    $('prov').innerHTML = '';
+    for (const p of s.providers) { const o = document.createElement('option'); o.value = p.id; o.textContent = (p.ready ? '● ' : '○ ') + p.name; $('prov').appendChild(o); }
+    $('prov').value = s.selected; $('model').value = s.model || '';
+    $('noctx').checked = !!s.no_context; $('pagectx').disabled = !!s.no_context;
+    $('coreSet').innerHTML = '';
+    for (const n of s.core_sets) { const o = document.createElement('option'); o.value = n; o.textContent = n; $('coreSet').appendChild(o); }
+    if (!s.core_sets.length) { const o = document.createElement('option'); o.textContent = 'No instructions yet: click Edit…'; $('coreSet').appendChild(o); }
+    $('coreSet').value = s.core_active; $('coreSet').disabled = !s.core_sets.length;
+    $('coreOn').checked = s.core_enabled && s.core_sets.length > 0; $('coreOn').disabled = !s.core_sets.length;
+    if (!$('log').children.length) add('Pelagic', s.greeting);
+  },
+  say(who, text, cls) { add(who, text, cls); },
+  busy(on, status) { busy = on; $('send').disabled = on; $('stop').disabled = !on; $('usage').textContent = status || ''; },
+  usage(text) { $('usage').textContent = text; },
+  focus() { $('in').focus(); },
+};
+$('prov').onchange = () => send('provider', {id: $('prov').value});
+$('model').onchange = () => send('model', {model: $('model').value.trim()});
+$('noctx').onchange = () => { $('pagectx').disabled = $('noctx').checked; send('no_context', {value: $('noctx').checked}); };
+$('coreOn').onchange = () => send('core_enabled', {value: $('coreOn').checked});
+$('coreSet').onchange = () => send('core_pick', {name: $('coreSet').value});
+$('coreEdit').onclick = () => send('core_edit');
+$('clear').onclick = () => { $('log').innerHTML = ''; send('clear'); };
+$('stop').onclick = () => send('stop');
+function go() {
+  const text = $('in').value.trim(); if (!text || busy) return;
+  add('You', text, 'you'); $('in').value = '';
+  send('ask', {text, page: $('pagectx').checked, agent: $('agent').checked});
+}
+$('send').onclick = go;
+$('in').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } };
+send('ready');
+</script></body></html>

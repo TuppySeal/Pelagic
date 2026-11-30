@@ -7,6 +7,7 @@
 
 mod intercept;
 mod pages_glue;
+mod panel;
 mod store;
 
 use serde_json::{Value, json};
@@ -36,6 +37,7 @@ const PAGE_SCRIPT: &str = r#"
     const c = e.ctrlKey, s = e.shiftKey, k = (e.key || '').toLowerCase();
     if (c && s && k === 't') return 'reopen';
     if (c && s && k === 'o') return 'bookmarks';
+    if (c && s && k === 'a') return 'panel';
     if (c && k === 't') return 'new_tab';
     if (c && k === 'w') return 'close';
     if (c && k === 'l') return 'address';
@@ -70,6 +72,12 @@ pub enum Ev {
     BlockedCount { tab: u32 },
     /// Downloaded blocklists finished loading.
     ListsReady,
+    /// IPC from the AI panel.
+    PanelIpc { body: String },
+    /// The page text for an AI request arrived.
+    AiPage { turn: u64, page: String },
+    /// An AI reply (who, text) or an error, plus a usage line.
+    AiDone { turn: u64, result: Result<(String, String), String>, usage: String },
 }
 
 pub struct Tab {
@@ -108,15 +116,31 @@ pub struct App {
     closed: Vec<String>,
     filters: intercept::Filters,
     blocklists: Arc<netfilter::Lists>,
+    panel: Option<WebView>,
+    panel_open: bool,
+    panel_state: panel::PanelState,
+    api_keys: panel::ApiKeys,
 }
 
-fn content_rect(window: &Window, bar: bool) -> Rect {
+fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
     let scale = window.scale_factor();
     let size = window.inner_size().to_logical::<f64>(scale);
     let top = TOOLBAR_H + if bar { MARKS_H } else { 0.0 };
+    let width = if panel { (size.width - panel::WIDTH).max(200.0) } else { size.width };
     Rect {
         position: LogicalPosition::new(0.0, top).into(),
-        size: LogicalSize::new(size.width, (size.height - top).max(0.0)).into(),
+        size: LogicalSize::new(width, (size.height - top).max(0.0)).into(),
+    }
+}
+
+fn panel_rect(window: &Window, bar: bool) -> Rect {
+    let scale = window.scale_factor();
+    let size = window.inner_size().to_logical::<f64>(scale);
+    let top = TOOLBAR_H + if bar { MARKS_H } else { 0.0 };
+    let width = panel::WIDTH.min(size.width - 200.0).max(0.0);
+    Rect {
+        position: LogicalPosition::new(size.width - width, top).into(),
+        size: LogicalSize::new(width, (size.height - top).max(0.0)).into(),
     }
 }
 
@@ -172,7 +196,7 @@ impl App {
         let store = self.store.clone();
         let downloads = self.downloads.clone();
         let dl_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
-        let bounds = content_rect(&self.window, self.bar_visible());
+        let bounds = content_rect(&self.window, self.bar_visible(), self.panel_open);
         let view = WebViewBuilder::new_with_web_context(&mut self.context)
             .with_url(&url)
             .with_bounds(bounds)
@@ -281,9 +305,43 @@ impl App {
     fn layout(&self) {
         let bar = self.bar_visible();
         let _ = self.chrome.set_bounds(chrome_rect(&self.window, bar));
-        let r = content_rect(&self.window, bar);
+        let r = content_rect(&self.window, bar, self.panel_open);
         for t in &self.tabs {
             let _ = t.view.set_bounds(r);
+        }
+        if let Some(p) = &self.panel {
+            let _ = p.set_bounds(panel_rect(&self.window, bar));
+            let _ = p.set_visible(self.panel_open);
+        }
+    }
+
+    /// Shows or hides the AI panel (made the first time it's opened).
+    fn toggle_panel(&mut self) {
+        self.panel_open = !self.panel_open;
+        if self.panel_open && self.panel.is_none() {
+            let p = self.proxy.clone();
+            let bounds = panel_rect(&self.window, self.bar_visible());
+            let view = WebViewBuilder::new_with_web_context(&mut self.context)
+                .with_html(include_str!("panel.html"))
+                .with_bounds(bounds)
+                .with_ipc_handler(move |req: Request<String>| {
+                    let _ = p.send_event(Ev::PanelIpc { body: req.body().clone() });
+                })
+                .build_as_child(&self.window);
+            match view {
+                Ok(v) => self.panel = Some(v),
+                Err(e) => {
+                    eprintln!("could not open the AI panel: {e}");
+                    self.panel_open = false;
+                }
+            }
+        }
+        self.layout();
+        if self.panel_open {
+            if let Some(p) = &self.panel {
+                let _ = p.focus();
+                let _ = p.evaluate_script("window.panel && window.panel.focus()");
+            }
         }
     }
 
@@ -357,6 +415,7 @@ impl App {
             "downloads" => self.open("pelagic://downloads", true),
             "next_tab" => self.select((self.active + 1) % self.tabs.len().max(1)),
             "prev_tab" => self.select((self.active + self.tabs.len().max(1) - 1) % self.tabs.len().max(1)),
+            "panel" => self.toggle_panel(),
             "devtools" => {
                 if let Some(t) = self.current() {
                     t.view.open_devtools();
@@ -416,7 +475,7 @@ impl App {
                 let url = msg["url"].as_str().unwrap_or("").to_string();
                 self.open(&url, msg["newTab"].as_bool().unwrap_or(false));
             }
-            "back" | "forward" | "reload" | "bookmark" => self.run_key(cmd),
+            "back" | "forward" | "reload" | "bookmark" | "panel" => self.run_key(cmd),
             "home" => {
                 let home = self.home_url();
                 self.navigate_current(&home);
@@ -600,6 +659,13 @@ impl App {
                 }
             }
             Ev::ListsReady => self.refresh_domains(),
+            Ev::PanelIpc { body } => {
+                if let Ok(msg) = serde_json::from_str::<Value>(&body) {
+                    self.on_panel_ipc(&msg);
+                }
+            }
+            Ev::AiPage { turn, page } => self.ai_page(turn, page),
+            Ev::AiDone { turn, result, usage } => self.ai_done(turn, result, usage),
             Ev::DownloadStarted { url, path } => {
                 {
                     let mut d = self.downloads.lock().unwrap();
@@ -671,6 +737,10 @@ fn main() -> wry::Result<()> {
             domains: Arc::new(Mutex::new(netfilter::DomainBlocker::new(&Default::default(), &blocklists))),
         },
         blocklists,
+        panel: None,
+        panel_open: false,
+        panel_state: Default::default(),
+        api_keys: Default::default(),
     };
     app.refresh_domains();
     let urls: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();

@@ -15,7 +15,7 @@ urlencoding = "2.1.3"
 wry = "0.58.2"
 
 [workspace]
-members = [".", "crates/*"]
+members = [".", "crates/netfilter", "crates/ai", "crates/pages"]
 
 [profile.release]
 opt-level = 3

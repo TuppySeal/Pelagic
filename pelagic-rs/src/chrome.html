@@ -37,6 +37,7 @@ padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-selec
   <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
   <datalist id="sugg"></datalist>
   <button id="star" title="Bookmark this page (Ctrl+D)">&#9734;</button>
+  <button id="ai" title="AI assistant (Ctrl+Shift+A)">&#10022;</button>
   <button id="shield" title="Ads and trackers blocked on this page"></button>
   <button id="hist" title="History (Ctrl+H)">&#128337;</button>
   <button id="bms" title="Bookmarks (Ctrl+Shift+O)">&#128278;</button>
@@ -94,6 +95,7 @@ $('reload').onclick = () => send('reload');
 $('home').onclick = () => send('home');
 $('star').onclick = () => send('bookmark');
 $('shield').onclick = () => send('adblock_toggle');
+$('ai').onclick = () => send('panel');
 $('hist').onclick = () => send('open', {url: 'pelagic://history', newTab: true});
 $('bms').onclick = () => send('open', {url: 'pelagic://bookmarks', newTab: true});
 $('dls').onclick = () => send('open', {url: 'pelagic://downloads', newTab: true});
@@ -114,6 +116,7 @@ function shortcut(e) {
   const c = e.ctrlKey, s = e.shiftKey, k = e.key.toLowerCase();
   if (c && s && k === 't') return 'reopen';
   if (c && s && k === 'o') return 'bookmarks';
+  if (c && s && k === 'a') return 'panel';
   if (c && k === 't') return 'new_tab';
   if (c && k === 'w') return 'close';
   if (c && k === 'l') return 'address';
