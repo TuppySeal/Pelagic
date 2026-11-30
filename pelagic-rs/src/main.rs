@@ -5,6 +5,8 @@
 //! forward everything to the event loop as `Ev` messages, where `App` owns all state.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_run;
+mod devtools;
 mod intercept;
 mod pages_glue;
 mod panel;
@@ -78,6 +80,11 @@ pub enum Ev {
     AiPage { turn: u64, page: String },
     /// An AI reply (who, text) or an error, plus a usage line.
     AiDone { turn: u64, result: Result<(String, String), String>, usage: String },
+    /// A step of the browsing agent (see agent_run.rs); `run` identifies the task it belongs to.
+    Agent { run: u64, ev: agent_run::AgentEv },
+    /// Typing into the focused field passed the safety check.
+    AgentType { run: u64, tab: agent::TabId, text: String, plain: String, paste_js: String,
+                format: Option<agent::TextFormat>, submit: bool, field: Value },
 }
 
 pub struct Tab {
@@ -120,6 +127,10 @@ pub struct App {
     panel_open: bool,
     panel_state: panel::PanelState,
     api_keys: panel::ApiKeys,
+    agent: Option<agent::Agent>,
+    agent_run: u64,
+    agent_provider: Option<(ai::Provider, String, Arc<ai::Meter>)>,
+    pending_confirm: Option<(agent::TabId, agent::Step)>,
 }
 
 fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
@@ -666,6 +677,12 @@ impl App {
             }
             Ev::AiPage { turn, page } => self.ai_page(turn, page),
             Ev::AiDone { turn, result, usage } => self.ai_done(turn, result, usage),
+            Ev::Agent { run, ev } => self.on_agent_ev(run, ev),
+            Ev::AgentType { run, tab, text, plain, paste_js, format, submit, field } => {
+                if run == self.agent_run && self.agent.is_some() {
+                    self.agent_type(tab, text, plain, paste_js, format, submit, field);
+                }
+            }
             Ev::DownloadStarted { url, path } => {
                 {
                     let mut d = self.downloads.lock().unwrap();
@@ -741,6 +758,10 @@ fn main() -> wry::Result<()> {
         panel_open: false,
         panel_state: Default::default(),
         api_keys: Default::default(),
+        agent: None,
+        agent_run: 0,
+        agent_provider: None,
+        pending_confirm: None,
     };
     app.refresh_domains();
     load_api_keys(&app.api_keys, &root);

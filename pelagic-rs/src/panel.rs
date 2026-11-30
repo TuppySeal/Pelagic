@@ -100,6 +100,8 @@ impl App {
                 self.panel_state.history.clear();
                 self.panel_state.generation += 1;
             }
+            "confirm" => self.agent_confirm(msg["yes"].as_bool().unwrap_or(false)),
+            "stop" if self.agent.is_some() => self.agent_stop(),
             "stop" => {
                 self.panel_state.generation += 1;
                 self.panel_state.busy = false;
@@ -108,7 +110,13 @@ impl App {
             "ask" => {
                 let text = s("text");
                 let with_page = msg["page"].as_bool().unwrap_or(true);
-                self.ask(text, with_page);
+                if self.agent_waiting() {
+                    self.agent_reply(&text);
+                } else if self.agent.is_none() && msg["agent"].as_bool().unwrap_or(false) {
+                    self.agent_start(text);
+                } else {
+                    self.ask(text, with_page);
+                }
             }
             _ => {}
         }

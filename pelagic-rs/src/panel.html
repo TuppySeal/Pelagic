@@ -64,8 +64,22 @@ window.panel = {
     if (!$('log').children.length) add('Pelagic', s.greeting);
   },
   say(who, text, cls) { add(who, text, cls); },
-  busy(on, status) { busy = on; $('send').disabled = on; $('stop').disabled = !on; $('usage').textContent = status || ''; },
+  busy(on, status) {
+    busy = on; waiting = !on && /Waiting for your reply/.test(status || '');
+    $('send').disabled = on; $('stop').disabled = !on && !waiting; $('usage').textContent = status || '';
+  },
   usage(text) { $('usage').textContent = text; },
+  confirm(question) {
+    const d = document.createElement('div'); d.className = 'msg';
+    const t = document.createElement('div'); t.textContent = question; d.appendChild(t);
+    const row = document.createElement('div'); row.style.marginTop = '6px';
+    for (const [label, yes] of [['Yes, do it', true], ['No', false]]) {
+      const b = document.createElement('button'); b.textContent = label; b.style.marginRight = '6px';
+      b.onclick = () => { row.remove(); send('confirm', {yes}); add('You', label, 'you'); };
+      row.appendChild(b);
+    }
+    d.appendChild(row); $('log').appendChild(d); $('log').scrollTop = 1e9;
+  },
   focus() { $('in').focus(); },
 };
 $('prov').onchange = () => send('provider', {id: $('prov').value});
@@ -76,8 +90,9 @@ $('coreSet').onchange = () => send('core_pick', {name: $('coreSet').value});
 $('coreEdit').onclick = () => send('core_edit');
 $('clear').onclick = () => { $('log').innerHTML = ''; send('clear'); };
 $('stop').onclick = () => send('stop');
+let waiting = false;
 function go() {
-  const text = $('in').value.trim(); if (!text || busy) return;
+  const text = $('in').value.trim(); if (!text || (busy && !waiting)) return;
   add('You', text, 'you'); $('in').value = '';
   send('ask', {text, page: $('pagectx').checked, agent: $('agent').checked});
 }
