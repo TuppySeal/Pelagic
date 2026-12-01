@@ -91,6 +91,17 @@ pub enum Ev {
     Tick,
     /// A navigation check (features) wants this tab to show another page instead.
     Redirect { tab: u32, url: String },
+    /// Runs on the UI thread with the app: how features get results back from callbacks and worker threads
+    /// (see App::run_later / App::run_on_ui).
+    Run(RunFn),
+}
+
+pub struct RunFn(pub Box<dyn FnOnce(&mut App) + Send>);
+
+impl std::fmt::Debug for RunFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunFn")
+    }
 }
 
 pub struct Tab {
@@ -672,6 +683,11 @@ impl App {
         self.proxy.clone()
     }
 
+    /// A handle any thread or webview callback can use to run code on the UI thread with the app.
+    pub fn ui(&self) -> Ui {
+        Ui(self.proxy.clone())
+    }
+
     pub fn push_to_tab(&self, tab: u32, js: &str) {
         if let Some(i) = self.index_of(tab) {
             let _ = self.tabs[i].view.evaluate_script(js);
@@ -725,6 +741,7 @@ impl App {
             }
             Ev::OpenTab { url, background } => self.new_tab(Some(url), background),
             Ev::Tick => self.features_tick(),
+            Ev::Run(f) => (f.0)(self),
             Ev::Redirect { tab, url } => {
                 if let Some(i) = self.index_of(tab) {
                     let _ = self.tabs[i].view.load_url(&url);
@@ -947,4 +964,23 @@ pub fn bytes_response(body: &'static [u8], mime: &str) -> Response<Cow<'static, 
 
 pub fn not_found() -> Response<Cow<'static, [u8]>> {
     Response::builder().status(404).header(CONTENT_TYPE, "text/plain").body(Cow::Borrowed(&b"Not found"[..])).unwrap()
+}
+
+/// Sends work to the UI thread from callbacks and worker threads: `ui.run(|app| ...)`.
+#[derive(Clone)]
+pub struct Ui(EventLoopProxy<Ev>);
+
+impl Ui {
+    pub fn run(&self, f: impl FnOnce(&mut App) + Send + 'static) {
+        let _ = self.0.send_event(Ev::Run(RunFn(Box::new(f))));
+    }
+
+    /// Runs `f` on the UI thread after `ms` milliseconds.
+    pub fn later(&self, ms: u64, f: impl FnOnce(&mut App) + Send + 'static) {
+        let ui = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            ui.run(f);
+        });
+    }
 }
