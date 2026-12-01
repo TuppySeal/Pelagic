@@ -107,9 +107,14 @@ pub fn insert_text(view: &wry::WebView, text: &str, done: impl FnOnce(Result<(),
     call(view, "Input.insertText", &serde_json::json!({"text": text}), move |r| done(r.map(|_| ())));
 }
 
-/// A screenshot of the visible page as base64 PNG.
-pub fn screenshot(view: &wry::WebView, done: impl FnOnce(Option<String>) + 'static) {
-    call(view, "Page.captureScreenshot", &serde_json::json!({"format": "png"}), move |r| {
+/// A screenshot of the visible page as base64 PNG. `clip` is an optional Page.captureScreenshot clip
+/// (`{x, y, width, height, scale}`: page CSS pixels; the PNG is width x scale x devicePixelRatio wide).
+pub fn screenshot(view: &wry::WebView, clip: Option<Value>, done: impl FnOnce(Option<String>) + 'static) {
+    let mut params = serde_json::json!({"format": "png", "fromSurface": true, "captureBeyondViewport": false});
+    if let Some(c) = clip {
+        params["clip"] = c;
+    }
+    call(view, "Page.captureScreenshot", &params, move |r| {
         done(r.ok().and_then(|j| serde_json::from_str::<Value>(&j).ok())
             .and_then(|v| v["data"].as_str().map(String::from)));
     });

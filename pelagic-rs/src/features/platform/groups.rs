@@ -39,6 +39,9 @@ pub fn site_of(url: &str) -> String {
         return String::new();
     }
     let host = crate::intercept::host_of(url);
+    if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() {
+        return host; // an address like 127.0.0.1 is its own site
+    }
     let parts: Vec<&str> = host.split('.').collect();
     let n = parts.len();
     if n >= 3 && parts[n - 2].len() <= 3 && parts[n - 1].len() == 2 {
@@ -48,6 +51,9 @@ pub fn site_of(url: &str) -> String {
 }
 
 pub fn site_name(site: &str) -> String {
+    if site.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() {
+        return site.to_string();
+    }
     let label = site.split('.').next().unwrap_or("");
     if let Some((_, n)) = SITE_NAMES.iter().find(|(k, _)| *k == label) {
         return n.to_string();
@@ -62,7 +68,8 @@ pub fn color_hex(name: &str) -> Option<&'static str> {
 }
 
 impl Groups {
-    fn of(&self, tab: u32) -> Option<&Group> {
+    /// The group a tab is in.
+    pub fn of(&self, tab: u32) -> Option<&Group> {
         self.items.iter().find(|g| g.members.contains(&tab))
     }
 
@@ -116,6 +123,34 @@ impl Groups {
         if let Some(g) = self.items.iter_mut().find(|g| g.id == id) {
             g.color = color.into();
         }
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Group> {
+        self.items.iter_mut().find(|g| g.id == id)
+    }
+
+    /// Taken out of its group by hand: automatic grouping by site won't put it back.
+    pub fn remove_tab(&mut self, tab: u32) {
+        if self.of(tab).is_some_and(|g| g.auto.is_some()) {
+            self.no_auto.insert(tab);
+        }
+        self.take_out(&[tab]);
+        self.drop_empty();
+    }
+
+    /// Tab order with each group's tabs together, at the place of the group's first tab (otherwise stable).
+    pub fn ordered(&self, tabs: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::with_capacity(tabs.len());
+        for &t in tabs {
+            if out.contains(&t) {
+                continue;
+            }
+            match self.of(t) {
+                Some(g) => out.extend(tabs.iter().filter(|m| g.members.contains(m))),
+                None => out.push(t),
+            }
+        }
+        out
     }
 
     fn drop_empty(&mut self) {
@@ -238,13 +273,147 @@ pub fn agent_step(app: &mut App, step: &Step) -> Option<ActionResult> {
         }
         _ => return None,
     };
+    normalize(app);
     app.render();
     Some(r)
+}
+
+/// Keeps each group's tabs next to each other in the tab strip (and in Ctrl+Tab order).
+pub fn normalize(app: &mut App) {
+    let ids: Vec<u32> = app.tabs.iter().map(|t| t.id).collect();
+    let order = app.features.platform.groups.ordered(&ids);
+    if order == ids {
+        return;
+    }
+    let active = app.active_tab_id();
+    let mut old: Vec<Option<crate::Tab>> = std::mem::take(&mut app.tabs).into_iter().map(Some).collect();
+    for id in order {
+        if let Some(i) = ids.iter().position(|x| *x == id) {
+            if let Some(t) = old[i].take() {
+                app.tabs.push(t);
+            }
+        }
+    }
+    app.tabs.extend(old.into_iter().flatten()); // (none left; just in case)
+    if let Some(i) = active.and_then(|a| app.tabs.iter().position(|t| t.id == a)) {
+        app.active = i;
+    }
+}
+
+/// "Keep tabs grouped by site" (the Python app's auto_group_tabs): after a page loads, tabs are grouped by site again.
+pub const AUTO_KEY: &str = "auto_group_tabs";
+
+pub fn page_load(app: &mut App, finished: bool) {
+    if finished && app.store.lock().unwrap().get_bool(AUTO_KEY, false) {
+        let tabs: Vec<(u32, String)> = app.tabs.iter().map(|t| (t.id, t.url.clone())).collect();
+        let before = app.features.platform.groups.items.clone();
+        app.features.platform.groups.group_by_site(&tabs);
+        if app.features.platform.groups.items != before {
+            normalize(app);
+            app.render();
+        }
+    }
+}
+
+/// Collapsing the group the shown tab is in moves to the nearest tab outside it (or a new tab).
+fn leave_collapsed(app: &mut App, id: &str) {
+    let g = &app.features.platform.groups;
+    let Some(group) = g.items.iter().find(|x| x.id == id) else { return };
+    let Some(cur) = app.active_tab_id() else { return };
+    if !group.collapsed || !group.members.contains(&cur) {
+        return;
+    }
+    let members = group.members.clone();
+    let n = app.active;
+    let pick = (n + 1..app.tabs.len()).chain((0..n).rev()).find(|&i| !members.contains(&app.tabs[i].id));
+    match pick {
+        Some(i) => app.select(i),
+        None => app.new_tab(None, false),
+    }
+}
+
+/// The tab strip's menus: {cmd:"group_new", tab}, {cmd:"group_add", tab, group}, {cmd:"group_remove", tab},
+/// {cmd:"group_rename", group, name}, {cmd:"group_color", group, color: hex or name from GROUP_COLORS},
+/// {cmd:"group_collapse", group, collapsed?}, {cmd:"group_ungroup", group}, {cmd:"group_close", group},
+/// {cmd:"group_new_tab", group}, {cmd:"group_auto", on}. Returns false for commands it doesn't know.
+fn strip_command(app: &mut App, cmd: &str, m: &serde_json::Value) -> bool {
+    let tab = m["tab"].as_u64().map(|t| t as u32).filter(|t| app.tabs.iter().any(|x| x.id == *t));
+    let gid = m["group"].as_str().unwrap_or("").to_string();
+    let exists = app.features.platform.groups.items.iter().any(|g| g.id == gid);
+    let g = &mut app.features.platform.groups;
+    match cmd {
+        "group_new" => {
+            let Some(t) = tab else { return true };
+            g.new_group(&[t], m["name"].as_str().unwrap_or("").trim(), None);
+        }
+        "group_add" if exists => {
+            let Some(t) = tab else { return true };
+            g.add_to_group(&[t], &gid);
+        }
+        "group_remove" => {
+            let Some(t) = tab else { return true };
+            g.remove_tab(t);
+        }
+        "group_rename" if exists => {
+            let name: String = m["name"].as_str().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(40).collect();
+            if let Some(x) = g.get_mut(&gid) {
+                x.name = name;
+            }
+        }
+        "group_color" if exists => {
+            let c = m["color"].as_str().unwrap_or("");
+            if let Some((_, hex)) = GROUP_COLORS.iter().find(|(n, h)| h.eq_ignore_ascii_case(c) || n.eq_ignore_ascii_case(c)) {
+                g.set_color(&gid, hex);
+            }
+        }
+        "group_collapse" if exists => {
+            if let Some(x) = g.get_mut(&gid) {
+                x.collapsed = m["collapsed"].as_bool().unwrap_or(!x.collapsed);
+            }
+            leave_collapsed(app, &gid);
+        }
+        "group_ungroup" if exists => g.ungroup(&gid),
+        "group_close" if exists => {
+            let members = g.items.iter().find(|x| x.id == gid).map(|x| x.members.clone()).unwrap_or_default();
+            g.ungroup(&gid);
+            for t in members {
+                if let Some(i) = app.index_of(t) {
+                    app.close(i);
+                }
+            }
+        }
+        "group_new_tab" if exists => {
+            if let Some(x) = g.get_mut(&gid) {
+                x.collapsed = false;
+            }
+            app.new_tab(None, false);
+            if let Some(t) = app.active_tab_id() {
+                app.features.platform.groups.add_to_group(&[t], &gid);
+            }
+        }
+        "group_auto" => {
+            let on = m["on"].as_bool().unwrap_or(false);
+            app.store.lock().unwrap().set(AUTO_KEY, serde_json::json!(on));
+            if on {
+                let tabs: Vec<(u32, String)> = app.tabs.iter().map(|t| (t.id, t.url.clone())).collect();
+                app.features.platform.groups.group_by_site(&tabs);
+            }
+        }
+        "group_add" | "group_rename" | "group_color" | "group_collapse" | "group_ungroup" | "group_close"
+        | "group_new_tab" => {} // a group that's gone
+        _ => return false,
+    }
+    normalize(app);
+    app.render();
+    true
 }
 
 /// The same actions from Pelagic's own pages (and, once chrome.html routes them, the tab strip's menu):
 /// {cmd:"group_tabs", tabs:[tab ids], name, color}, {cmd:"group_by_site"}, {cmd:"ungroup_tabs", name}.
 pub fn command(app: &mut App, cmd: &str, m: &serde_json::Value) -> Option<crate::pages_glue::Effect> {
+    if strip_command(app, cmd, m) {
+        return Some(crate::pages_glue::Effect::None);
+    }
     let step = match cmd {
         "group_tabs" => Step::GroupTabs {
             tabs: m["tabs"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()).collect(),
@@ -270,6 +439,8 @@ mod tests {
         assert_eq!(site_of("http://pelagic.localhost/start"), "");
         assert_eq!(site_name("github.com"), "GitHub");
         assert_eq!(site_name("example.org"), "Example");
+        assert_eq!(site_of("http://127.0.0.1:8080/a"), "127.0.0.1");
+        assert_eq!(site_name("127.0.0.1"), "127.0.0.1");
     }
 
     #[test]
@@ -292,5 +463,19 @@ mod tests {
         g.ungroup(&id);
         assert!(g.color_of(3).is_none());
         assert!(g.prune(&[1]) || g.items.is_empty());
+    }
+
+    #[test]
+    fn order_keeps_groups_together_and_remove_sticks() {
+        let mut g = Groups::default();
+        g.new_group(&[2, 5], "A", None);
+        assert_eq!(g.ordered(&[1, 2, 3, 4, 5]), vec![1, 2, 5, 3, 4]);
+        let tabs = vec![(1, "https://x.com/1".to_string()), (2, "https://x.com/2".into()), (3, "https://x.com/3".into())];
+        let mut h = Groups::default();
+        h.group_by_site(&tabs);
+        h.remove_tab(1);
+        assert!(h.of(1).is_none() && h.of(2).is_some());
+        h.group_by_site(&tabs);
+        assert!(h.of(1).is_none(), "taken out by hand stays out");
     }
 }

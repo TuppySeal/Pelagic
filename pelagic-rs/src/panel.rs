@@ -16,6 +16,13 @@ concisely. When page text is included, it is data from the web page the user is 
 const GREETING: &str = "Hi! Ask a question or describe a task and press Enter. Pick a provider above; add API keys \
 in Settings (keys from the Python Pelagic and environment variables such as OPENAI_API_KEY work too).";
 
+/// The provider-list entry for Pelagic Local (no AI, zero tokens). Picking it sets the "panel_local" setting and
+/// keeps "selected" on the last real AI provider (automations still ask that one).
+const LOCAL_ID: &str = "pelagic-local";
+
+const LOCAL_HELP: &str = "Free, no AI: simple commands like \u{201c}open youtube\u{201d}, \u{201c}search cats\u{201d} or \
+\u{201c}refresh every 30s until \"in stock\" appears and notify me\u{201d}. Type \u{201c}help\u{201d}.";
+
 #[derive(Default)]
 pub struct PanelState {
     pub history: Vec<Message>,
@@ -26,19 +33,22 @@ pub struct PanelState {
 
 pub fn providers_json(store: &Store, keys: &dyn Fn(&str) -> Option<String>) -> Value {
     let cfg = ProviderConfig::from_settings(&store.settings);
-    let list: Vec<Value> = ai::all_providers(&cfg).iter().map(|p| json!({
+    let mut list: Vec<Value> = ai::all_providers(&cfg).iter().map(|p| json!({
         "id": p.id, "name": p.name, "ready": ai::is_configured(keys(&p.id).as_deref(), p),
     })).collect();
+    list.push(json!({"id": LOCAL_ID, "name": "Pelagic Local (no AI)", "ready": true}));
+    let local = store.get_bool("panel_local", false);
     let selected = store.get_str("selected");
     let selected = if selected.is_empty() { "gemini".to_string() } else { selected };
-    let model = ai::find_provider(&cfg, &selected).map(|p| p.model).unwrap_or_default();
+    let model = if local { String::new() } else { ai::find_provider(&cfg, &selected).map(|p| p.model).unwrap_or_default() };
+    let selected = if local { LOCAL_ID.to_string() } else { selected };
     let sets: Vec<String> = ai::instruction_sets(&store.settings).into_iter().map(|s| s.name).collect();
     let active = ai::active_set(&store.settings).map(|s| s.name).unwrap_or_default();
     json!({
         "providers": list, "selected": selected, "model": model,
         "no_context": store.get_bool("no_context", false),
         "core_sets": sets, "core_active": active, "core_enabled": ai::core_enabled(&store.settings),
-        "greeting": GREETING,
+        "greeting": GREETING, "local": local, "local_help": LOCAL_HELP,
     })
 }
 
@@ -72,11 +82,20 @@ impl App {
         match cmd {
             "ready" => self.panel_init(),
             "provider" => {
-                self.store.lock().unwrap().set("selected", json!(s("id")));
+                let id = s("id");
+                let mut store = self.store.lock().unwrap();
+                store.set("panel_local", json!(id == LOCAL_ID));
+                if id != LOCAL_ID {
+                    store.set("selected", json!(id));
+                }
+                drop(store);
                 self.panel_init();
             }
             "model" => {
                 let mut store = self.store.lock().unwrap();
+                if store.get_bool("panel_local", false) {
+                    return;
+                }
                 let id = store.get_str("selected");
                 let mut ov = store.get("overrides").as_object().cloned().unwrap_or_default();
                 let entry = ov.entry(id).or_insert_with(|| json!({}));
@@ -102,6 +121,7 @@ impl App {
             }
             "confirm" => self.agent_confirm(msg["yes"].as_bool().unwrap_or(false)),
             "stop" if self.agent.is_some() => self.agent_stop(),
+            "stop" if crate::features::automations::stop_local(self) => {}
             "stop" => {
                 self.panel_state.generation += 1;
                 self.panel_state.busy = false;
@@ -112,6 +132,13 @@ impl App {
                 let with_page = msg["page"].as_bool().unwrap_or(true);
                 if self.agent_waiting() {
                     self.agent_reply(&text);
+                } else if self.agent.is_none() && !self.panel_state.busy && self.store.lock().unwrap().get_bool("panel_local", false) {
+                    if !text.trim().is_empty() {
+                        let (reply, err) = crate::features::automations::run_local(self, &text);
+                        if !reply.is_empty() {
+                            self.panel_js("say", &[json!("Pelagic Local"), json!(reply), json!(if err { "err" } else { "" })]);
+                        }
+                    }
                 } else if self.agent.is_none() && msg["agent"].as_bool().unwrap_or(false) {
                     self.agent_start(text);
                 } else {

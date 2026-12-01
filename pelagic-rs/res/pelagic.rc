@@ -1,0 +1,24 @@
+// Icon (id 1, also used for the window icon), manifest and version info for pelagic.exe
+1 ICON "pelagic.ico"
+1 24 "pelagic.exe.manifest"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Pelagic"
+      VALUE "FileDescription", "Pelagic"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "ProductName", "Pelagic"
+      VALUE "ProductVersion", "0.1.0"
+      VALUE "OriginalFilename", "pelagic.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

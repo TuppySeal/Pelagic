@@ -13,7 +13,8 @@ The Python app in `../atlasbrowser` is still the one that ships until this one c
 | 3 | AI panel (26 providers, saved keys, instruction sets, No context), browsing agent, automations | Working |
 | 4 | Passwords and autofill, extensions/userscripts, gallery, dark mode, unsafe-site warnings, folder sync, profiles, site permissions, tab groups | Working (see Not yet) |
 
-Not yet: Import from Google (passwords), naming/collapsing tab groups from the strip, extension menu commands in the toolbar, the AI panel's no-AI "Local" mode (`features::automations::run_local` exists), screenshots for the agent, Linux testing.
+Not yet: Linux testing (the toolbar menus raise the chrome webview with a Windows-only call), custom group colours and
+dragging groups, the puzzle menu's "Block domain…" and gallery shortcuts.
 
 Features plug in through `src/features/` (one file per feature, see `features/mod.rs`); `tools/HELPER_RULES.md` describes how
 to work on them in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
@@ -44,7 +45,10 @@ cargo test --workspace
 cargo build --release   # target/x86_64-pc-windows-gnullvm/release/pelagic.exe + WebView2Loader.dll
 ```
 
-`build.rs` copies `WebView2Loader.dll` next to the exe; ship both.
+`build.rs` copies `WebView2Loader.dll` next to the exe and compiles `res/` (icon, manifest, version) with llvm-mingw's
+windres; ship both files. `powershell -File packaging/build.ps1` builds the release and
+`dist/PelagicRustPreviewSetup-<version>.exe` with Inno Setup 6. That installer uses its own AppId and folder ("Pelagic Rust
+Preview"), so it installs beside the Python Pelagic, and it never touches browser data.
 
 To inspect a running build, start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and
 use `tools/cdp.ps1` (screenshots and JavaScript in any of its webviews).

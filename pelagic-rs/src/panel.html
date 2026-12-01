@@ -55,6 +55,10 @@ window.panel = {
     $('prov').innerHTML = '';
     for (const p of s.providers) { const o = document.createElement('option'); o.value = p.id; o.textContent = (p.ready ? '● ' : '○ ') + p.name; $('prov').appendChild(o); }
     $('prov').value = s.selected; $('model').value = s.model || '';
+    $('model').disabled = !!s.local; $('model').placeholder = s.local ? 'No AI, 0 tokens' : '';
+    $('core').style.display = $('opts').style.display = s.local ? 'none' : '';
+    $('in').placeholder = s.local ? 'No AI, no tokens: “open youtube then search cats”, “refresh every 30s until "in stock" appears and notify me”, or “help”' : 'Ask anything, or describe a task…';
+    if (s.local && !busy) $('usage').textContent = s.local_help;
     $('noctx').checked = !!s.no_context; $('pagectx').disabled = !!s.no_context;
     $('coreSet').innerHTML = '';
     for (const n of s.core_sets) { const o = document.createElement('option'); o.value = n; o.textContent = n; $('coreSet').appendChild(o); }

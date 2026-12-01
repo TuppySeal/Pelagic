@@ -1,3 +1,4 @@
 target/
 crates/*/target/
 target-*/
+dist/

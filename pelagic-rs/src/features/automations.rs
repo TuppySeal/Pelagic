@@ -235,31 +235,42 @@ pub fn exit(app: &mut App) {
 
 /// Pelagic Local (no AI, zero tokens): `localai::parse` the text; a watch becomes a watcher, steps run in the
 /// current tab (progress and the result are posted into the AI panel as "Pelagic Local"). Returns the immediate
-/// reply to show (help text, an error, "Automation started…", or "Running locally…").
-#[allow(dead_code)] // hooked up to the AI panel later (a "Local" provider)
-pub fn run_local(app: &mut App, text: &str) -> String {
+/// reply to show as (text, is_error): help text, an error, "Automation started…", or an empty text when steps
+/// started running (the panel is then busy until they finish).
+pub fn run_local(app: &mut App, text: &str) -> (String, bool) {
     use agent::localai::{self, Plan};
     let current = app.active_tab_id().and_then(|t| app.tab_url(t)).unwrap_or_default();
     match localai::parse(text, &current) {
-        Plan::Help => localai::HELP.to_string(),
-        Plan::Unknown { msg } => msg,
+        Plan::Help => (localai::HELP.to_string(), false),
+        Plan::Unknown { msg } => (msg, true),
         Plan::Watch(w) => match new_spec(&local_watch_spec(&w)).and_then(|s| create(app, s)) {
             Ok(spec) => {
                 publish(app);
-                format!("Automation started. It runs quietly in the background and costs no tokens until it matches.\
-                         \n\n```\n{}\n```\nManage it at pelagic://automations.", describe_spec(&spec))
+                (format!("Automation started. It runs quietly in the background and costs no tokens until it matches.\
+                          \n\n```\n{}\n```\nManage it at pelagic://automations.", describe_spec(&spec)), false)
             }
-            Err(e) => format!("\u{26a0} {e}"),
+            Err(e) => (format!("\u{26a0} {e}"), true),
         },
         Plan::Steps(steps) => {
-            let Some(tab) = app.active_tab_id() else { return "There is no tab to run this in.".into() };
+            let Some(tab) = app.active_tab_id() else { return ("There is no tab to run this in.".into(), true) };
             app.features.automations.runs.retain(|_, r| r.done != Done::Local);
             let acts = steps.iter().map(|s| local_act(&s.action, &s.args)).collect();
             app.panel_js("busy", &[json!(true), json!("Running locally (no AI, 0 tokens)…")]);
             start_run(app, Host::Tab(tab), acts, Done::Local);
-            "Running locally (no AI, 0 tokens)…".into()
+            (String::new(), false)
         }
     }
+}
+
+/// Stops a running Pelagic Local command (the panel's Stop button). Returns false when none was running.
+pub fn stop_local(app: &mut App) -> bool {
+    let before = app.features.automations.runs.len();
+    app.features.automations.runs.retain(|_, r| r.done != Done::Local);
+    if app.features.automations.runs.len() == before {
+        return false;
+    }
+    app.panel_js("busy", &[json!(false), json!("Stopped.")]);
+    true
 }
 
 // ------------------------------------------------------------------ watchers

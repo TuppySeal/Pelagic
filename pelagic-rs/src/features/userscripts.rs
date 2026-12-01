@@ -383,7 +383,7 @@ pub fn page_message(app: &mut App, _tab: u32, origin: &str, msg: &Value) -> bool
                 note(app, &format!("{head}: {text}"));
             }
         }
-        _ => {} // ext_menu: there's no puzzle menu to refresh yet
+        _ => {} // ext_menu: the puzzle menu asks the page for its commands each time it opens
     }
     true
 }
@@ -401,6 +401,86 @@ pub fn page_load(app: &mut App, tab: u32, url: &str, finished: bool) {
 pub fn tick(app: &mut App) {
     let open: HashSet<u32> = app.tabs.iter().map(|t| t.id).collect();
     app.features.userscripts.pushed.retain(|id, _| open.contains(id));
+}
+
+// ------------------------------------------------------------------ the toolbar's puzzle menu
+
+/// What the toolbar's extensions (puzzle) menu shows for the active tab: the ad blocker's switch for the site, the
+/// scripts that run on the page (on/off), the menu commands they registered (GM_registerMenuCommand), and dark mode's
+/// switch for the site. The commands come from the page, so `done` runs once they arrive (or after 400 ms without).
+pub fn puzzle_menu(app: &mut App, done: impl FnOnce(&mut App, Value) + Send + 'static) {
+    ensure_loaded(app);
+    let (tab, url, blocked) = match app.tabs.get(app.active) {
+        Some(t) => (t.id, t.url.clone(), t.blocked),
+        None => (0, String::new(), 0),
+    };
+    let web = url::Url::parse(&url).ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str() != Some(extensions::matching::INTERNAL_HOST));
+    let host = web.as_ref().and_then(|u| u.host_str()).unwrap_or("").to_string();
+    let (adblock, paused) = {
+        let store = app.store.lock().unwrap();
+        let allow: Vec<String> = store.get("adblock_allow").as_array().into_iter().flatten()
+            .filter_map(|v| v.as_str().map(String::from)).collect();
+        (store.get_bool("adblock", true), netfilter::adblock::paused_on(&host, &allow))
+    };
+    let off = off_list(app);
+    let exts = app.features.userscripts.exts.as_ref().unwrap();
+    let scripts: Vec<Value> = if web.is_some() && extensions::injectable_url(&url) {
+        exts.items.iter().filter(|e| Matcher::from_meta(&parse_meta(&exts.code(e))).matches(&url))
+            .map(|e| json!({"id": e.id, "name": e.name, "enabled": e.enabled})).collect()
+    } else {
+        vec![]
+    };
+    let names: HashMap<String, String> = exts.items.iter().filter(|e| e.enabled).map(|e| (e.id.clone(), e.name.clone())).collect();
+    let site = site_of(&host);
+    let data = json!({
+        "host": host,
+        "adblock": {"enabled": adblock, "on": !paused, "blocked": blocked},
+        "scripts": scripts,
+        "dark": {"show": !site.is_empty() && darkmode::enabled(exts), "site": site, "on": !darkmode::site_off(&off, &site)},
+        "commands": [],
+    });
+    let wait = !host.is_empty() && !names.is_empty();
+    let view = app.tab_webview(tab).filter(|_| wait);
+    let Some(view) = view else { return done(app, data) };
+    let slot: Arc<Mutex<Option<(Value, Box<dyn FnOnce(&mut App, Value) + Send>)>>> =
+        Arc::new(Mutex::new(Some((data, Box::new(done)))));
+    let (s1, ui) = (slot.clone(), app.ui());
+    let got = view.evaluate_script_with_callback(extensions::menu_commands_js(), move |result| {
+        let cmds: Vec<Value> = extensions::parse_menu_commands(&result).into_iter()
+            .filter_map(|c| names.get(&c.ext_id).map(|n| json!({"ext": c.ext_id, "index": c.index,
+                                                                  "label": format!("{n}: {}", clip(&c.caption, 80))})))
+            .take(40).collect();
+        let s1 = s1.clone();
+        ui.run(move |app| {
+            if let Some((mut data, f)) = s1.lock().unwrap().take() {
+                data["commands"] = json!(cmds);
+                f(app, data);
+            }
+        });
+    });
+    if got.is_err() {
+        let taken = slot.lock().unwrap().take();
+        if let Some((d, f)) = taken {
+            f(app, d);
+        }
+        return;
+    }
+    app.ui().later(400, move |app| {
+        if let Some((data, f)) = slot.lock().unwrap().take() {
+            f(app, data); // the page didn't answer in time: no commands
+        }
+    });
+}
+
+/// A command from the puzzle menu, run in the tab shown now (only for an enabled script).
+fn run_command(app: &mut App, ext: &str, index: usize) {
+    if !exts(app).get(ext).is_some_and(|e| e.enabled) {
+        return;
+    }
+    if let Some(id) = app.active_tab_id() {
+        app.push_to_tab(id, &extensions::run_menu_command_js(ext, index));
+    }
 }
 
 // ------------------------------------------------------------------ pelagic://extensions
@@ -478,6 +558,12 @@ pub fn internal_command(app: &mut App, msg: &Value) -> Option<Effect> {
                 Ok(0) => {}
                 Ok(_) => changed(app, &runs_on(codes)),
                 Err(e) => note(app, &format!("Couldn't install: {e}")),
+            }
+        }
+        "ext_run_command" => {
+            let index = msg["index"].as_u64().unwrap_or(u64::MAX);
+            if index < 1000 {
+                run_command(app, &s("ext"), index as usize);
             }
         }
         "ext_dark_site" => {

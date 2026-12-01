@@ -121,6 +121,45 @@ pub struct State {
     dismissed: HashSet<(u32, String)>,
     /// Bumped for every scheduled save prompt, so only the latest one is shown.
     save_seq: u64,
+    /// Import from Google Password Manager: armed by the passwords page, consulted by the download handler.
+    pub google: Arc<vault::passwords::GoogleImport>,
+    /// Google's export being downloaded to this temporary file (imported and shredded when it finishes).
+    google_file: Option<std::path::PathBuf>,
+}
+
+/// For main.rs's download handler: is this download Google's password export (started from the passwords page
+/// within the last 15 minutes)? `page_host` is the host of the page the download came from.
+pub fn google_download_check(app: &App) -> Arc<vault::passwords::GoogleImport> {
+    app.features.passwords.google.clone()
+}
+
+/// Google's export is downloading to `path` (a temporary file in the profile).
+pub fn google_download_started(app: &mut App, path: std::path::PathBuf) {
+    app.features.passwords.google_file = Some(path);
+}
+
+/// A download finished: if it was Google's export, import it, shred the file and say so. True = handled.
+pub fn google_download_done(app: &mut App, path: Option<&std::path::Path>, ok: bool) -> bool {
+    let Some(file) = app.features.passwords.google_file.clone() else { return false };
+    if path.is_some_and(|p| p != file.as_path()) {
+        return false;
+    }
+    app.features.passwords.google_file = None;
+    let v = vault_of(app);
+    let text = if !ok {
+        "The export from Google didn't finish downloading. Try Import from Google again.".to_string()
+    } else {
+        match v.passwords.import_csv(&file) {
+            Ok((added, updated, skipped)) => format!(
+                "Imported from Google Password Manager: {added} added, {updated} updated, {skipped} skipped. \
+                 The exported file was deleted."),
+            Err(e) => format!("Couldn't import Google's export: {e}"),
+        }
+    };
+    vault::passwords::shred(&file);
+    let _ = std::fs::remove_file(&file);
+    notice(app, "passwords", "Import from Google", &text, ok);
+    true
 }
 
 const BAR_SAVE: &str = "pw-save";
@@ -449,6 +488,18 @@ pub fn internal_command(app: &mut App, msg: &Value) -> Option<Effect> {
     let s = |k: &str| msg[k].as_str().unwrap_or("").to_string();
     let v = vault_of(app);
     match cmd {
+        "pw_google_import" => {
+            if agent_busy(app) {
+                notice(app, "passwords", "Passwords", AGENT_BUSY, false);
+                return Some(Effect::None);
+            }
+            app.features.passwords.google.start();
+            app.open(vault::passwords::GOOGLE_EXPORT_URL, true);
+            app.show_infobar(BAR_MSG, "Sign in to Google if asked, then choose Export passwords. Pelagic imports the \
+                file and deletes it straight away.", &[("ok", "OK")]);
+            app.features.passwords.bar = Some(Bar::Message);
+            return Some(Effect::None);
+        }
         "pw_setting" => {
             let key = s("key");
             if key == "save_passwords" || key == "autofill" {

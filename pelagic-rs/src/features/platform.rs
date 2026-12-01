@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 // for main.rs / agent_run.rs (see the report: they aren't wired in yet)
 #[allow(unused_imports)]
-pub use groups::{Group, Groups};
+pub use groups::{AUTO_KEY as AUTO_GROUP_KEY, Group, Groups};
 #[allow(unused_imports)]
 pub use perms::{PermissionCheck, permission_check};
 #[allow(unused_imports)]
@@ -76,7 +76,9 @@ pub fn page_message(_app: &mut App, _tab: u32, _origin: &str, _msg: &Value) -> b
     false
 }
 
-pub fn page_load(_app: &mut App, _tab: u32, _url: &str, _finished: bool) {}
+pub fn page_load(app: &mut App, _tab: u32, _url: &str, finished: bool) {
+    groups::page_load(app, finished);
+}
 
 pub fn tick(app: &mut App) {
     safe::tick(app);

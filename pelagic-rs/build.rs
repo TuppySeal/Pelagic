@@ -15,6 +15,17 @@ fn main() {
         _ => "x64",
     };
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // icon, manifest (common controls 6, per-monitor DPI) and version info, compiled with llvm-mingw's windres
+    println!("cargo:rerun-if-changed=res");
+    let res = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("res");
+    let obj = out.join("pelagic-res.o");
+    let windres = std::env::var("WINDRES").unwrap_or_else(|_| format!("{}-w64-mingw32-windres",
+        if arch == "arm64" { "aarch64" } else if arch == "x86" { "i686" } else { "x86_64" }));
+    match std::process::Command::new(&windres).current_dir(&res)
+        .args(["pelagic.rc", "-O", "coff", "-o"]).arg(&obj).status() {
+        Ok(s) if s.success() => println!("cargo:rustc-link-arg-bins={}", obj.display()),
+        _ => println!("cargo:warning=windres not found: pelagic.exe gets no icon or manifest"),
+    }
     // OUT_DIR is target/<profile>/build/<crate...>/out: the profile folder is the parent of "build"
     let Some(profile_dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|b| b.parent()) else { return };
     let home = std::env::var("CARGO_HOME").map(PathBuf::from)

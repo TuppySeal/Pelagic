@@ -34,6 +34,24 @@ background:#1B8C9A;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Seg
 #info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d2029;border-top:1px solid #2b3040}
 #info .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #info button{width:auto;padding:0 12px;height:26px;font-size:13px;border-radius:8px}
+.chip{flex:none;align-self:flex-end;height:20px;min-width:16px;max-width:150px;margin:0 2px 5px 4px;padding:0 7px;
+border-radius:6px;font:700 11px/20px "Segoe UI",system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.chip.empty{width:16px;padding:0} .chip .n{font-weight:600;opacity:.75;margin-left:5px}
+#pop{position:fixed;inset:0;display:none;z-index:50}
+#pop .shot{position:absolute;display:none}
+#pop .menu{position:absolute;min-width:230px;max-width:380px;overflow-y:auto;background:#1d2029;border:1px solid #2c303c;
+border-radius:10px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+.mi{display:flex;align-items:center;gap:9px;height:30px;padding:0 10px 0 8px;border-radius:7px;white-space:nowrap}
+.mi:hover{background:#2a2d35} .mi.dis{color:var(--muted)} .mi.dis:hover{background:none}
+.mi .l{flex:1;overflow:hidden;text-overflow:ellipsis}
+.mi .ck{width:16px;height:16px;flex:none} .mi .ck svg{width:16px;height:16px;stroke:var(--teal);stroke-width:2.2}
+.mi .sw{width:12px;height:12px;border-radius:50%;flex:none;margin:0 2px}
+.msep{height:1px;background:#2c303c;margin:5px 6px}
+.mname{width:100%;height:30px;margin:2px 0 4px;padding:0 10px;border-radius:8px;border:1px solid #2c303c;background:#14161c;
+color:var(--fg);font:13px "Segoe UI",system-ui,sans-serif;outline:none;user-select:text} .mname:focus{border-color:var(--accent)}
+.dots{display:flex;gap:7px;padding:4px 8px 6px;flex-wrap:wrap}
+.dots span{width:20px;height:20px;border-radius:50%;box-shadow:0 0 0 2px #1d2029}
+.dots span.on{box-shadow:0 0 0 2px #1d2029,0 0 0 4px var(--fg)}
 #marks{display:flex;align-items:center;gap:4px;height:28px;padding:0 8px 2px;background:var(--bg);overflow:hidden}
 #marks a{color:var(--fg);text-decoration:none;padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
 #marks a:hover{background:var(--btn-hover)} #marks .empty{color:var(--muted);padding:0 6px}
@@ -49,6 +67,7 @@ background:#1B8C9A;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Seg
   <button id="star" class="glyph" title="Bookmark this page (Ctrl+D)">&#9734;</button>
   <button id="ai" title="Pelagic AI (Ctrl+Shift+A)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" style="stroke-width:1.5"/><path d="M3 8.2C5.2 6 7.6 6 10 7.8C12.4 9.4 14.8 9.4 17 7.2" style="stroke-width:1.5"/><circle cx="11.4" cy="12.9" r="3.7" style="stroke:none;fill:var(--icon);opacity:.24"/><circle cx="11.4" cy="12.9" r="2" style="stroke:none;fill:var(--icon)"/><circle cx="6.4" cy="13.8" r=".9" style="stroke:none;fill:var(--icon)"/></svg></button>
   <button id="shield" title="Ads and trackers blocked on this page (click to pause on this site)"><svg viewBox="0 0 20 20"><path d="M10 2.6L16 5V9.6C16 13.4 13.4 16.2 10 17.4C6.6 16.2 4 13.4 4 9.6V5Z"/></svg><span class="badge" id="blocked"></span></button>
+  <button id="exts" title="Extensions"><svg viewBox="0 0 20 20"><path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/></svg></button>
   <button id="hist" title="History (Ctrl+H)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.8"/><path d="M10 6V10L12.8 11.8"/></svg></button>
   <button id="bms" title="Bookmarks (Ctrl+Shift+O)"><svg viewBox="0 0 20 20"><path d="M5.5 3H14.5V17L10 13.4L5.5 17Z"/></svg></button>
   <button id="dls" class="glyph" title="Downloads (Ctrl+J)">&#11015;</button>
@@ -56,6 +75,7 @@ background:#1B8C9A;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Seg
 </div>
 <div id="marks"></div>
 <div id="info"><span class="t"></span></div>
+<div id="pop"><img class="shot" alt=""><div class="menu"></div></div>
 <script>
 const send = (cmd, extra) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, extra || {})));
 const $ = (id) => document.getElementById(id);
@@ -65,8 +85,24 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&am
 window.render = (s) => {
   state = s;
   const strip = $('tabs');
-  strip.querySelectorAll('.tab').forEach(e => e.remove());
+  strip.querySelectorAll('.tab,.chip').forEach(e => e.remove());
+  const chips = {};
   for (const t of s.tabs) {
+    if (t.groupId && !chips[t.groupId]) {
+      // the group's chip goes before its first tab: click to collapse or expand, right-click for the group menu
+      const n = s.tabs.filter(x => x.groupId === t.groupId).length;
+      const c = chips[t.groupId] = document.createElement('div');
+      c.className = 'chip' + (t.groupName ? '' : ' empty');
+      c.style.background = t.groupColor; c.style.color = ink(t.groupColor);
+      c.innerHTML = esc(t.groupName) + (t.collapsed && t.groupName ? '<span class="n">' + n + '</span>' : '');
+      c.title = (t.groupName || 'Unnamed group') + ': click to ' + (t.collapsed ? 'expand' : 'collapse') +
+        ' (right-click to rename or change its colour)';
+      const gid = t.groupId;
+      c.onclick = () => send('group_collapse', {group: gid});
+      c.oncontextmenu = (e) => { e.preventDefault(); chipMenu(gid, c); };
+      strip.insertBefore(c, $('new'));
+    }
+    if (t.collapsed && !t.active) continue;
     const d = document.createElement('div');
     d.className = 'tab' + (t.active ? ' on' : '') + (t.group ? ' group' : '');
     if (t.group) d.style.setProperty('--gc', t.group);
@@ -75,7 +111,14 @@ window.render = (s) => {
       '</span><span class="x" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
     d.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); send('close', {id: t.id}); } };
     d.onclick = (e) => { if (e.target.closest('.x')) send('close', {id: t.id}); else send('select', {id: t.id}); };
+    d.oncontextmenu = (e) => { e.preventDefault(); tabMenu(t, e.clientX, e.clientY); };
     strip.insertBefore(d, $('new'));
+  }
+  if (editGroupOf != null) {
+    // "Add tab to new group": name it and pick a colour straight away (like the Python app's group editor)
+    const t = s.tabs.find(x => x.id === editGroupOf);
+    editGroupOf = null;
+    if (t && t.groupId) chipMenu(t.groupId, chips[t.groupId]);
   }
   if (!editing) $('addr').value = s.url || '';
   $('back').disabled = !s.canBack; $('fwd').disabled = !s.canForward;
@@ -113,6 +156,127 @@ window.infobar = (o) => {
   }
   bar.style.display = 'flex';
 };
+// ---- menus: the app grows this view over the whole window while one is open (popupReady), with a snapshot of
+// the page behind it, and shrinks it back on popup_close
+const ink = (hex) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff';
+  const v = parseInt(m[1], 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255;
+  return (Math.max(r, g, b) + Math.min(r, g, b)) / 510 > 0.45 ? '#101217' : '#ffffff';
+};
+const TICK = '<svg viewBox="0 0 20 20"><path d="M4.5 10.5L8.2 14L15.5 6.5"/></svg>';
+let pending = null, editGroupOf = null;
+function popup(x, y, build, ext) {
+  pending = {x, y, build};
+  send('popup', {ext: !!ext});
+}
+window.popupReady = (o) => {
+  if (!pending) { send('popup_close'); return; }
+  const pop = $('pop'), img = pop.querySelector('.shot'), menu = pop.querySelector('.menu');
+  const b = o.box || {};
+  if (o.shot) {
+    img.src = o.shot; img.style.display = 'block';
+    Object.assign(img.style, {left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px'});
+  } else img.style.display = 'none';
+  menu.innerHTML = '';
+  for (const it of pending.build(o.data || {})) menu.appendChild(it.el ? it.el : item(it));
+  pop.style.display = 'block';
+  const w = menu.offsetWidth, H = Math.max(window.innerHeight, (b.y || 0) + (b.h || 0));
+  menu.style.left = Math.max(6, Math.min(pending.x, window.innerWidth - w - 6)) + 'px';
+  menu.style.top = pending.y + 'px';
+  menu.style.maxHeight = Math.max(120, H - pending.y - 8) + 'px';
+  const f = menu.querySelector('input'); if (f) { f.focus(); f.select(); }
+};
+function closePopup() {
+  const was = pending || $('pop').style.display === 'block';
+  pending = null; $('pop').style.display = 'none';
+  if (was) send('popup_close');
+}
+function item(it) {
+  if (it.sep) { const d = document.createElement('div'); d.className = 'msep'; return d; }
+  const d = document.createElement('div');
+  d.className = 'mi' + (it.disabled ? ' dis' : '');
+  d.innerHTML = '<span class="ck">' + (it.check ? TICK : '') + '</span>' +
+    (it.swatch ? '<span class="sw" style="background:' + esc(it.swatch) + '"></span>' : '') +
+    '<span class="l">' + esc(it.label) + '</span>';
+  d.title = it.label;
+  if (!it.disabled) d.onclick = () => { closePopup(); it.act(); };
+  return d;
+}
+// no separator first, last or twice in a row
+const tidy = (items) => items.filter((it, i, a) => !it.sep || (i > 0 && i < a.length - 1 && !a[i - 1].sep));
+function below(el) { const r = el.getBoundingClientRect(); return [r.left, r.bottom + 3]; }
+
+function tabMenu(t, x, y) {
+  popup(x, y + 2, () => {
+    const items = [{label: 'Add tab to new group', act: () => { editGroupOf = t.id; send('group_new', {tab: t.id}); }}];
+    for (const g of state.groups || []) if (g.id !== t.groupId)
+      items.push({label: 'Add to group ' + (g.name || 'Unnamed group'), swatch: g.color,
+                  act: () => send('group_add', {tab: t.id, group: g.id})});
+    if (t.groupId) items.push({label: 'Remove from group', act: () => send('group_remove', {tab: t.id})});
+    items.push({sep: 1}, {label: 'Group tabs by site', act: () => send('group_by_site')},
+      {label: 'Keep tabs grouped by site', check: !!state.autoGroup, act: () => send('group_auto', {on: !state.autoGroup})},
+      {sep: 1}, {label: 'Close tab', act: () => send('close', {id: t.id})});
+    return tidy(items);
+  });
+}
+function chipMenu(gid, el) {
+  const g = (state.groups || []).find(x => x.id === gid); if (!g || !el) return;
+  const [x, y] = below(el);
+  popup(x, y, () => {
+    const name = document.createElement('input');
+    name.className = 'mname'; name.placeholder = 'Name this group'; name.value = g.name || ''; name.maxLength = 40;
+    let t = 0;
+    name.oninput = () => { clearTimeout(t); t = setTimeout(() => send('group_rename', {group: gid, name: name.value}), 150); };
+    name.onkeydown = (e) => {
+      if (e.key === 'Enter') { clearTimeout(t); send('group_rename', {group: gid, name: name.value}); closePopup(); }
+    };
+    const dots = document.createElement('div'); dots.className = 'dots';
+    for (const [label, c] of state.groupColors || []) {
+      const d = document.createElement('span');
+      d.style.background = c; d.title = label;
+      if (c.toLowerCase() === (g.color || '').toLowerCase()) d.className = 'on';
+      d.onclick = () => {
+        dots.querySelectorAll('span').forEach(x => x.className = ''); d.className = 'on';
+        send('group_color', {group: gid, color: c});
+      };
+      dots.appendChild(d);
+    }
+    return [{el: name}, {el: dots}, {sep: 1},
+      {label: g.collapsed ? 'Expand' : 'Collapse', act: () => send('group_collapse', {group: gid})},
+      {label: 'New tab in group', act: () => send('group_new_tab', {group: gid})},
+      {sep: 1}, {label: 'Ungroup', act: () => send('group_ungroup', {group: gid})},
+      {label: 'Close group', act: () => send('group_close', {group: gid})}];
+  });
+}
+function extMenu() {
+  const [x, y] = below($('exts'));
+  popup(x, y, (d) => {
+    const items = [], ad = d.adblock || {}, dark = d.dark || {};
+    if (d.host) {
+      if (!ad.enabled) items.push({label: 'Ad blocker is off (turn it on in Settings)', disabled: true});
+      else items.push({label: 'Block ads on ' + d.host + (ad.on && ad.blocked ? '  (' + ad.blocked + ' blocked)' : ''),
+                       check: !!ad.on, act: () => send('adblock_toggle')});
+    }
+    items.push({sep: 1});
+    for (const e of d.scripts || [])
+      items.push({label: e.name || 'Script', check: !!e.enabled, act: () => send('ext_toggle', {id: e.id, on: !e.enabled})});
+    items.push({sep: 1});
+    for (const c of d.commands || [])
+      items.push({label: c.label, act: () => send('ext_run_command', {ext: c.ext, index: c.index})});
+    items.push({sep: 1});
+    if (dark.show) items.push({label: 'Dark mode on ' + dark.site, check: !!dark.on,
+                               act: () => send('ext_dark_site', {host: dark.site, on: !dark.on})});
+    items.push({sep: 1}, {label: 'Manage extensions…', act: () => send('open', {url: 'pelagic://extensions', newTab: true})});
+    return tidy(items);
+  }, true);
+}
+$('pop').onmousedown = (e) => { if (!e.target.closest('.menu')) { e.preventDefault(); closePopup(); } };
+window.addEventListener('resize', () => {
+  // the app laid the toolbar out again (e.g. the window was resized): the menu has gone
+  if ($('pop').style.display === 'block' && window.innerHeight < 150) { pending = null; $('pop').style.display = 'none'; }
+});
+document.addEventListener('contextmenu', (e) => { if (e.target !== $('addr')) e.preventDefault(); });
+
 window.focusAddress = () => { const a = $('addr'); a.focus(); a.select(); };
 
 $('new').onclick = () => send('new_tab');
@@ -122,6 +286,7 @@ $('reload').onclick = () => send('reload');
 $('home').onclick = () => send('home');
 $('star').onclick = () => send('bookmark');
 $('shield').onclick = () => send('adblock_toggle');
+$('exts').onclick = () => extMenu();
 $('ai').onclick = () => send('panel');
 $('hist').onclick = () => send('open', {url: 'pelagic://history', newTab: true});
 $('bms').onclick = () => send('open', {url: 'pelagic://bookmarks', newTab: true});
@@ -136,6 +301,7 @@ addr.onkeydown = (e) => {
   if (e.key === 'Escape') { addr.value = state.url || ''; addr.blur(); send('focus_page'); }
 };
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('pop').style.display === 'block') { e.preventDefault(); closePopup(); return; }
   const k = shortcut(e);
   if (k) { e.preventDefault(); send('key', {key: k}); }
 });

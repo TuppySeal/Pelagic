@@ -243,6 +243,9 @@ impl App {
         let extra_scripts = self.features_init_scripts();
         let perm = features::platform::permission_check(self);
         let dl_check = features::platform::download_check(self);
+        let google = features::passwords::google_download_check(self);
+        let google_page = page_url.clone();
+        let google_dir = self.store.lock().unwrap().root.clone();
         let ui = self.ui();
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
@@ -305,6 +308,15 @@ impl App {
                 if let Some(why) = dl_check(&url) {
                     ui.run(move |app| app.show_infobar("unsafe-download", &why, &[("", "OK")]));
                     return false;
+                }
+                // Google Password Manager's export, asked for from the passwords page: import it, never keep it
+                let page = google_page.lock().map(|p| p.clone()).unwrap_or_default();
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if google.take(&intercept::host_of(&page), &name) {
+                    let tmp = google_dir.join(format!("google-import-{}.csv", std::process::id()));
+                    *path = tmp.clone();
+                    ui.run(move |app| features::passwords::google_download_started(app, tmp));
+                    return true;
                 }
                 let target = unique_download_path(&dl_dir, &url, path);
                 *path = target.clone();
@@ -426,15 +438,28 @@ impl App {
         let cur = self.current();
         let url = cur.map(|t| t.url.clone()).unwrap_or_default();
         let web = url.starts_with("http://") || url.starts_with("https://");
+        let groups = &self.features.platform.groups;
         let state = json!({
-            "tabs": self.tabs.iter().enumerate().map(|(n, t)| json!({
-                "id": t.id,
-                "title": if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() },
-                "url": display_url(&t.url),
-                "loading": t.loading,
-                "active": n == self.active,
-                "group": self.features_tab_group(t.id),
-            })).collect::<Vec<_>>(),
+            "tabs": self.tabs.iter().enumerate().map(|(n, t)| {
+                let g = groups.of(t.id);
+                json!({
+                    "id": t.id,
+                    "title": if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() },
+                    "url": display_url(&t.url),
+                    "loading": t.loading,
+                    "active": n == self.active,
+                    "group": self.features_tab_group(t.id),
+                    "groupId": g.map(|g| g.id.clone()),
+                    "groupName": g.map(|g| g.name.clone()),
+                    "groupColor": g.map(|g| g.color.clone()),
+                    "collapsed": g.is_some_and(|g| g.collapsed),
+                })
+            }).collect::<Vec<_>>(),
+            // tab groups (tab strip menus): all groups, the colours to pick from, "Keep tabs grouped by site"
+            "groups": groups.items.iter().map(|g| json!({"id": g.id, "name": g.name, "color": g.color,
+                                                         "collapsed": g.collapsed})).collect::<Vec<_>>(),
+            "groupColors": agent::step::GROUP_COLORS.iter().map(|(n, c)| json!([n, c])).collect::<Vec<_>>(),
+            "autoGroup": store.get_bool(features::platform::AUTO_GROUP_KEY, false),
             "url": display_url(&url),
             "canBack": true, "canForward": true,
             "canBookmark": web && !is_internal(&url),
@@ -529,6 +554,46 @@ impl App {
     }
 
     fn on_chrome_ipc(&mut self, msg: &Value) {
+        /// Menus (tab strip, group chips, puzzle button) are drawn in the chrome webview, which is only as tall as the
+        /// toolbar: while one is open the chrome covers the whole window, raised above the tabs, with a snapshot of
+        /// the page behind the menu (child webviews can't be see-through), and goes back on "popup_close".
+        fn open_popup(app: &mut App, data: Value) {
+            let ib = app.infobar_open.get();
+            let r = below_infobar(content_rect(&app.window, app.bar_visible(), app.panel_open), ib, &app.window);
+            let scale = app.window.scale_factor();
+            let (pos, size) = (r.position.to_logical::<f64>(scale), r.size.to_logical::<f64>(scale));
+            let bx = json!({"x": pos.x, "y": pos.y, "w": size.width, "h": size.height});
+            let show = move |app: &mut App, shot: Option<String>| {
+                let win = app.window.inner_size().to_logical::<f64>(app.window.scale_factor());
+                let full = Rect { position: LogicalPosition::new(0.0, 0.0).into(),
+                                  size: LogicalSize::new(win.width, win.height).into() };
+                let _ = app.chrome.set_bounds(full);
+                #[cfg(windows)]
+                unsafe {
+                    // child webviews stack in creation order (tabs above the chrome): bring the chrome to the top
+                    use windows::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+                    use wry::WebViewExtWindows;
+                    let mut h = windows::Win32::Foundation::HWND::default();
+                    if app.chrome.controller().ParentWindow(&mut h).is_ok() {
+                        let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
+                let _ = app.chrome.focus();
+                let shot = shot.map(|s| format!("data:image/jpeg;base64,{s}"));
+                let _ = app.chrome.evaluate_script(&format!("window.popupReady && window.popupReady({})",
+                                                            json!({"shot": shot, "box": bx, "data": data})));
+            };
+            let ui = app.ui();
+            match app.tabs.get(app.active) {
+                Some(t) => devtools::call(&t.view, "Page.captureScreenshot", &json!({"format": "jpeg", "quality": 80}),
+                                          move |r| {
+                    let shot = r.ok().and_then(|j| serde_json::from_str::<Value>(&j).ok())
+                        .and_then(|v| v["data"].as_str().map(String::from));
+                    ui.run(move |app| show(app, shot));
+                }),
+                None => show(app, None),
+            }
+        }
         let cmd = msg["cmd"].as_str().unwrap_or("");
         let id = msg["id"].as_u64().map(|v| v as u32);
         match cmd {
@@ -572,6 +637,17 @@ impl App {
                     self.render();
                 }
             }
+            "popup" => {
+                if msg["ext"].as_bool().unwrap_or(false) {
+                    features::userscripts::puzzle_menu(self, |app, data| open_popup(app, data));
+                } else {
+                    open_popup(self, Value::Null);
+                }
+            }
+            "popup_close" => self.layout(),
+            "ext_toggle" | "ext_dark_site" | "ext_run_command" => {
+                features::userscripts::internal_command(self, msg);
+            }
             "menu" => self.show_infobar("menu", "", &[
                 ("pelagic://settings", "Settings"), ("pelagic://passwords", "Passwords"), ("pelagic://extensions", "Extensions"),
                 ("pelagic://automations", "Automations"), ("pelagic://sync", "Sync"), ("pelagic://profiles", "Profiles"),
@@ -597,8 +673,9 @@ impl App {
                     let mut store = self.store.lock().unwrap();
                     let mut allow: Vec<String> = store.get("adblock_allow").as_array().into_iter().flatten()
                         .filter_map(|v| v.as_str().map(String::from)).collect();
-                    if allow.contains(&host) {
-                        allow.retain(|h| h != &host);
+                    if netfilter::adblock::paused_on(&host, &allow) {
+                        // paused here (maybe for a parent domain): resume for this host and its parents
+                        allow.retain(|a| !(host == *a || host.ends_with(&format!(".{a}"))));
                     } else {
                         allow.push(host);
                     }
@@ -829,6 +906,9 @@ impl App {
                 self.open("pelagic://downloads", true);
             }
             Ev::DownloadDone { url, path, ok } => {
+                if features::passwords::google_download_done(self, path.as_deref(), ok) {
+                    return;
+                }
                 {
                     let mut d = self.downloads.lock().unwrap();
                     if let Some(item) = d.iter_mut().rev().find(|i| i.url == url && i.state == "downloading") {
@@ -870,6 +950,13 @@ fn main() -> wry::Result<()> {
         {
             use tao::platform::windows::WindowBuilderExtWindows;
             wb = wb.with_skip_taskbar(true);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::IconExtWindows;
+        if let Ok(icon) = tao::window::Icon::from_resource(1, None) {
+            wb = wb.with_window_icon(Some(icon));
         }
     }
     let window = wb.build(&event_loop).expect("window");

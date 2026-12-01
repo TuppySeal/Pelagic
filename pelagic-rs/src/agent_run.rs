@@ -5,7 +5,7 @@
 use crate::{App, Ev, devtools};
 use agent::msg;
 use agent::pagejs::{self, call};
-use agent::{ActionResult, Agent, AgentSettings, ClickAt, Next, Observed, PageState, Step, TabId, TabView, Target, TextFormat, Think};
+use agent::{ActionResult, Agent, AgentSettings, ClickAt, Next, Observation, Observed, PageState, Step, TabId, TabView, Target, TextFormat, Think};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +28,45 @@ pub enum AgentEv {
     /// The page has settled: ask the agent what's next.
     AfterSettle,
     Result(ActionResult),
+    /// The secret-field masks are painted over the page (the script returned the viewport geometry, or failed).
+    Masked { obs: Box<Observation>, info: Option<String> },
+    /// The screenshot for this observation (base64 PNG), or None.
+    Shot { obs: Box<Observation>, png: Option<String> },
 }
+
+/// Widest screenshot sent to the model, in pixels (Python `grab_png_b64(max_width=1024)`).
+const SHOT_MAX_WIDTH: f64 = 1024.0;
+
+/// Paints black boxes over `masks` (viewport CSS-pixel rects of secret fields that show their text) in a top-most
+/// overlay, so the screenshot never contains them, and returns the viewport geometry. The overlay removes itself
+/// after a few seconds in case the app never gets to remove it.
+const MASK_JS: &str = r#"(function(masks){
+  const old = document.getElementById('__pelagicShotMask'); if (old) old.remove();
+  const vv = window.visualViewport;
+  const info = {vw: innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1,
+                x: vv ? vv.pageLeft : scrollX, y: vv ? vv.pageTop : scrollY, masked: 0};
+  if (masks && masks.length) {
+    const d = document.createElement('div');
+    d.id = '__pelagicShotMask';
+    d.setAttribute('style', 'all:initial;position:fixed;left:0;top:0;right:auto;bottom:auto;margin:0;padding:0;border:0;' +
+                            'width:0;height:0;overflow:visible;background:transparent;pointer-events:none;' +
+                            'z-index:2147483647;display:block');
+    for (const m of masks) {
+      const b = document.createElement('div');
+      b.setAttribute('style', 'all:initial;position:fixed;display:block;background:#000;pointer-events:none;' +
+        'z-index:2147483647;left:' + (m[0] - 2) + 'px;top:' + (m[1] - 2) + 'px;width:' + (m[2] + 4) + 'px;height:' + (m[3] + 4) + 'px');
+      d.appendChild(b);
+    }
+    document.documentElement.appendChild(d);
+    // the top layer paints above everything and outside filters on <html> (dark mode inverts the page)
+    try { d.popover = 'manual'; d.showPopover(); } catch (e) {}
+    setTimeout(() => d.remove(), 5000);
+    info.masked = masks.length;
+  }
+  return JSON.stringify(info);
+})(%s)"#;
+
+const UNMASK_JS: &str = "(function(){const d=document.getElementById('__pelagicShotMask'); if (d) d.remove();})()";
 
 /// The JSON a page script returned, unwrapped once: wry hands results back JSON-encoded, and the scripts
 /// mostly return JSON.stringify(...) strings themselves.
@@ -266,27 +304,43 @@ impl App {
                         // observe() asks for the badge/CAPTCHA again; give the page a moment first
                         self.agent_later(delay_ms, AgentEv::Wake(next));
                     }
-                    Observed::Ready(obs) => {
-                        // screenshots need secret fields blacked out first; until that's ported, send none
-                        let think = self.agent.as_mut().unwrap().think(obs, None);
-                        match think {
-                            Think::Request(req) => {
-                                let Some((provider, key, session)) = self.agent_provider.clone() else { return };
-                                let p = self.proxy.clone();
-                                let run = self.agent_run;
-                                self.panel_js("busy", &[json!(true), json!("Thinking…")]);
-                                std::thread::spawn(move || {
-                                    let meter = ai::Meter::with_parent(session);
-                                    let out = req.send(&provider, &key, Some(&meter));
-                                    let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Reply(req.generation, out) });
-                                });
-                            }
-                            Think::Finish(f) => self.drive(Next::Finish(f)),
-                            Think::Idle => {}
-                        }
+                    Observed::Ready(obs) if obs.screenshot => {
+                        // black out visible secret fields, capture, then think
+                        let tab = obs.tab;
+                        let js = call(MASK_JS, &[json!(obs.masks)]);
+                        self.agent_js(tab, &js, move |info| AgentEv::Masked { obs: Box::new(obs), info });
                     }
+                    Observed::Ready(obs) => self.agent_think(obs, None),
                     Observed::Idle => {}
                 }
+            }
+            AgentEv::Masked { obs, info } => {
+                let geo: Option<Value> = info.as_deref().and_then(|r| serde_json::from_str(r).ok());
+                let masked = geo.as_ref().and_then(|g| g["masked"].as_u64()).unwrap_or(0) as usize;
+                let Some(geo) = geo.filter(|_| masked >= obs.masks.len()) else {
+                    // the masks couldn't be painted: send no picture rather than one showing a secret
+                    return self.agent_think(*obs, None);
+                };
+                let n = |k: &str, d: f64| geo[k].as_f64().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(d);
+                let (vw, vh, dpr) = (n("vw", 0.0), n("vh", 0.0), n("dpr", 1.0));
+                let (x, y) = (geo["x"].as_f64().unwrap_or(0.0).max(0.0), geo["y"].as_f64().unwrap_or(0.0).max(0.0));
+                let Some(view) = self.tab_view(obs.tab).filter(|_| vw > 0.0 && vh > 0.0) else {
+                    return self.agent_think(*obs, None);
+                };
+                // the PNG comes out at clip size x scale x devicePixelRatio; keep it at most SHOT_MAX_WIDTH wide
+                let scale = (SHOT_MAX_WIDTH / (vw * dpr)).min(1.0);
+                let clip = json!({"x": x, "y": y, "width": vw, "height": vh, "scale": scale});
+                let p = self.proxy.clone();
+                let run = self.agent_run;
+                devtools::screenshot(view, Some(clip), move |png| {
+                    let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Shot { obs, png } });
+                });
+            }
+            AgentEv::Shot { obs, png } => {
+                if let Some(v) = self.tab_view(obs.tab) {
+                    let _ = v.evaluate_script(UNMASK_JS);
+                }
+                self.agent_think(*obs, png);
             }
             AgentEv::Reply(generation, result) => {
                 self.panel_js("busy", &[json!(true), json!("Agent working…")]);
@@ -354,6 +408,26 @@ impl App {
                 self.drive(next);
             }
             AgentEv::Result(r) => self.agent_result(r),
+        }
+    }
+
+    /// Builds the model request for this observation (with its masked screenshot, if any) and sends it.
+    fn agent_think(&mut self, obs: Observation, png: Option<String>) {
+        let Some(agent) = self.agent.as_mut() else { return };
+        match agent.think(obs, png) {
+            Think::Request(req) => {
+                let Some((provider, key, session)) = self.agent_provider.clone() else { return };
+                let p = self.proxy.clone();
+                let run = self.agent_run;
+                self.panel_js("busy", &[json!(true), json!("Thinking…")]);
+                std::thread::spawn(move || {
+                    let meter = ai::Meter::with_parent(session);
+                    let out = req.send(&provider, &key, Some(&meter));
+                    let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Reply(req.generation, out) });
+                });
+            }
+            Think::Finish(f) => self.drive(Next::Finish(f)),
+            Think::Idle => {}
         }
     }
 

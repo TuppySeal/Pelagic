@@ -54,6 +54,7 @@ window.pelagicCheckup=function(r){$('#check').disabled=false;$('#checkStatus').t
  box.appendChild(card);};
 /* import / export */
 $('#importBtn').addEventListener('click',function(){$('#file').value='';$('#file').click();});
+$('#googleBtn').addEventListener('click',function(){pelagicIpc({cmd:'pw_google_import'});});
 $('#file').addEventListener('change',function(){var f=$('#file').files[0];if(!f)return;var r=new FileReader();
  r.onload=function(){pelagicIpc({cmd:'pw_import',text:String(r.result)});};r.onerror=function(){pelagicToast("Couldn't read that file.");};r.readAsText(f);});
 $('#exportBtn').addEventListener('click',function(){modal({title:'Export passwords',
