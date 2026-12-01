@@ -828,12 +828,22 @@ fn main() -> wry::Result<()> {
     blocklists.set_on_ready(move || {
         let _ = ready.send_event(Ev::ListsReady);
     });
-    let window = WindowBuilder::new()
+    // PELAGIC_TEST_OFFSCREEN=1 (automated tests): the window renders far off screen, out of the taskbar and without
+    // taking focus, so test runs never pop up on the user's desktop
+    let offscreen = std::env::var("PELAGIC_TEST_OFFSCREEN").is_ok_and(|v| !v.is_empty() && v != "0");
+    let mut wb = WindowBuilder::new()
         .with_title("Pelagic")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
-        .build(&event_loop)
-        .expect("window");
+        .with_min_inner_size(LogicalSize::new(480.0, 320.0));
+    if offscreen {
+        wb = wb.with_position(LogicalPosition::new(-32000.0, -32000.0)).with_focused(false);
+        #[cfg(windows)]
+        {
+            use tao::platform::windows::WindowBuilderExtWindows;
+            wb = wb.with_skip_taskbar(true);
+        }
+    }
+    let window = wb.build(&event_loop).expect("window");
     let mut context = WebContext::new(Some(root.join("webview")));
     let bar = store.get_bool("bookmarks_bar", true);
     let pc = proxy.clone();
