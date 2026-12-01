@@ -20,3 +20,5 @@ pub use meta::{Meta, RunAt, compare_versions, header_for, is_newer, parse_meta, 
 pub use shim::{MenuCommand, menu_commands_js, parse_menu_commands, run_menu_command_js};
 pub use store::{Extension, Extensions, PageScript, Requires};
 pub use updates::{Fetch, HttpFetcher, is_userscript_url};
+/// The `url` crate, for the app (which has no direct dependency on it).
+pub use url;

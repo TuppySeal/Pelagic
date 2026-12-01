@@ -1,0 +1,157 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Extensions</title>
+<link rel="icon" href="http://pelagic.localhost/pelagic.svg">
+<style>
+html,body{margin:0;min-height:100vh}
+body{color:#E3F6F4;font:14px "Segoe UI",sans-serif;background:#04162B}
+.bg{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#0B4A6B,#04162B 65%);z-index:-1}
+header{display:flex;align-items:center;gap:14px;max-width:900px;margin:0 auto;padding:26px 22px 8px}
+header h1{font-size:28px;font-weight:600;margin:0;letter-spacing:-.3px;flex:1;text-shadow:0 2px 12px rgba(0,0,0,.25)}
+main{max-width:900px;margin:0 auto;padding:8px 22px 60px}
+.toolbar{display:flex;gap:8px;align-items:center;margin:10px 0 16px;flex-wrap:wrap}
+.btn{background:rgba(10,34,54,.82);color:#E3F6F4;border:1px solid rgba(127,227,218,.25);border-radius:18px;padding:6px 14px;
+font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{border-color:#5FE0CF}.btn.primary{background:#1f8f84;border-color:#2FB3B4}
+.btn:disabled{opacity:.45;cursor:default;border-color:rgba(127,227,218,.25)}
+.card{background:rgba(10,34,54,.72);border:1px solid rgba(127,227,218,.14);border-radius:12px;overflow:hidden;margin-bottom:14px}
+.card h3{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#7FE3DA;border-bottom:1px solid rgba(127,227,218,.12);
+display:flex;align-items:center;gap:8px}
+.card h3 .grow{flex:1}
+.row{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(127,227,218,.07)}
+.row:last-child{border-bottom:0}.row:hover{background:rgba(255,255,255,.05)}
+.ic{width:34px;height:34px;flex:none;border-radius:10px;background:#1f8f84;display:flex;align-items:center;justify-content:center;
+font-size:18px;color:#fff}
+.txt{flex:1;min-width:0}.t{color:#E3F6F4;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .v{color:#a9c4ca;font-size:12px;margin-left:6px}
+.u{color:#a9c4ca;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:#a9c4ca}.lead{margin:4px 0 14px;color:#a9c4ca}
+.empty{text-align:center;color:#a9c4ca;padding:30px 0}
+input[type=checkbox]{accent-color:#2FB3B4;width:16px;height:16px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:5}
+.modal.on{display:flex}
+.dlg{background:#0b2236;border:1px solid rgba(127,227,218,.25);border-radius:14px;padding:18px 20px;width:min(720px,92vw);
+max-height:90vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.dlg h2{margin:0;font-size:17px;font-weight:600}
+.dlg label{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:10px}
+.dlg input,.dlg select,.dlg textarea{background:#04162B;color:#E3F6F4;border:1px solid rgba(127,227,218,.25);border-radius:8px;
+padding:7px 10px;font:inherit}
+.dlg textarea{min-height:280px;font:13px Consolas,monospace;resize:vertical}
+.dlg .acts{display:flex;justify-content:flex-end;gap:8px}
+.err{color:#ff9d8f;font-size:13px;min-height:1em}
+</style></head><body><div class="bg"></div>
+<header><h1>Extensions</h1></header>
+<main>
+<p class="lead"><b>Scripts and styles</b> for this profile. Install userscripts from Greasy Fork or OpenUserJS (click their
+Install button in Pelagic), or make your own for any site.</p>
+<div class="toolbar">
+<button class="btn" id="get">Get scripts…</button>
+<button class="btn" id="find" hidden></button>
+<button class="btn" id="new">New style or script…</button>
+<button class="btn" id="updates">Check for updates</button>
+</div>
+<div class="card" id="darkcard" hidden><h3>Dark mode for websites</h3><div class="row">
+<label class="txt"><input type="checkbox" id="darksite"> <span id="darklabel"></span></label></div></div>
+<div class="card"><h3><span class="grow">Installed</span></h3><div id="list"></div></div>
+<div class="card"><h3><span class="grow">Extension gallery — made for Pelagic. Install with one click, switch them off any time.</span>
+<button class="btn" id="all">Install all</button></h3><div id="gallery"></div></div>
+<p class="muted">Changes apply to pages you open or reload. Open tabs a change affects reload by themselves.</p>
+</main>
+<div class="modal" id="modal"><div class="dlg">
+<h2 id="dtitle">New site script or style</h2>
+<label>Type <select id="fkind"><option value="style">Style (CSS)</option><option value="script">Script (JavaScript)</option></select></label>
+<label>Name <input id="fname" placeholder="e.g. Hide YouTube Shorts"></label>
+<label>Sites <input id="fsites" placeholder="youtube.com, reddit.com   (leave empty for every site)"></label>
+<textarea id="fbody" spellcheck="false" placeholder="/* CSS for a style, e.g. */&#10;#related, .ad-banner { display: none !important; }"></textarea>
+<div class="err" id="ferr"></div>
+<div class="acts"><button class="btn" id="fcancel">Cancel</button><button class="btn primary" id="fsave">Save</button></div>
+</div></div>
+<script>
+(function () {
+  var D = %DATA%;
+  var send = function (m) { window.ipc.postMessage(JSON.stringify(m)); };
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function button(text, fn, primary) { var b = el('button', 'btn' + (primary ? ' primary' : ''), text); b.addEventListener('click', fn); return b; }
+
+  // installed
+  var list = $('list');
+  if (!D.items.length) list.appendChild(el('div', 'empty', 'No scripts or styles yet.'));
+  D.items.forEach(function (e) {
+    var row = el('div', 'row');
+    var cb = el('input'); cb.type = 'checkbox'; cb.checked = e.enabled; cb.title = 'On or off';
+    cb.addEventListener('change', function () { send({ cmd: 'ext_toggle', id: e.id, on: cb.checked }); });
+    var txt = el('div', 'txt'), t = el('span', 't', e.name);
+    if (e.version) t.appendChild(el('span', 'v', e.version));
+    txt.appendChild(t); txt.appendChild(el('div', 'u', e.line));
+    row.appendChild(cb); row.appendChild(txt);
+    row.appendChild(button('Edit…', function () { edit(e); }));
+    row.appendChild(button('Remove', function () { if (confirm('Remove ' + e.name + '?')) send({ cmd: 'ext_remove', id: e.id }); }));
+    row.addEventListener('dblclick', function (ev) { if (ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON') edit(e); });
+    list.appendChild(row);
+  });
+
+  // gallery
+  var gal = $('gallery'), missing = 0;
+  D.gallery.forEach(function (g) {
+    var row = el('div', 'row');
+    row.appendChild(el('div', 'ic', g.icon));
+    var txt = el('div', 'txt'), t = el('span', 't', g.name);
+    if (g.version) t.appendChild(el('span', 'v', g.version));
+    txt.appendChild(t); txt.appendChild(el('div', 'u', g.description)); txt.appendChild(el('div', 'u', g.more));
+    row.appendChild(txt);
+    if (g.state !== 'install') row.appendChild(button('Remove', function () { send({ cmd: 'ext_gallery', file: g.file, action: 'uninstall' }); }));
+    if (g.state === 'installed') { var b = button('Installed ✓', function () {}); b.disabled = true; row.appendChild(b); }
+    else {
+      missing++;
+      var b2 = button(g.state === 'update' ? 'Update' : 'Install', function () { send({ cmd: 'ext_gallery', file: g.file, action: 'install' }); }, true);
+      if (g.state === 'update') b2.title = 'Version ' + g.version + ' is available. Replaces your copy, including any edits.';
+      row.appendChild(b2);
+    }
+    gal.appendChild(row);
+  });
+  if (!D.gallery.length) gal.appendChild(el('div', 'empty', 'The gallery is empty.'));
+  $('all').textContent = missing ? 'Install all' : 'All installed';
+  $('all').disabled = !missing;
+  $('all').addEventListener('click', function () { send({ cmd: 'ext_gallery_all' }); });
+
+  // dark mode for this site
+  if (D.site && D.dark.available) {
+    $('darkcard').hidden = false;
+    $('darklabel').textContent = 'Dark mode on ' + D.site;
+    $('darksite').checked = D.dark.on;
+    $('darksite').addEventListener('change', function () { send({ cmd: 'ext_dark_site', host: D.site, on: $('darksite').checked }); });
+  }
+
+  // toolbar
+  $('get').addEventListener('click', function () { send({ cmd: 'open', url: D.getScripts, new_tab: true }); });
+  if (D.find) {
+    $('find').hidden = false;
+    $('find').textContent = 'Find scripts for ' + D.findLabel + '…';
+    $('find').addEventListener('click', function () { send({ cmd: 'open', url: D.find, new_tab: true }); });
+  }
+  $('updates').addEventListener('click', function () { send({ cmd: 'ext_updates' }); });
+  $('new').addEventListener('click', function () { edit(null); });
+
+  // editor
+  var editing = null;
+  function edit(e) {
+    editing = e;
+    var f = e ? e.fields : { style: true, name: '', sites: '', body: '' };
+    $('dtitle').textContent = e ? 'Edit extension' : 'New site script or style';
+    $('fkind').value = f.style ? 'style' : 'script';
+    $('fkind').disabled = !!(e && !e.own);   // a downloaded userscript keeps its own header and kind
+    $('fname').value = f.name; $('fsites').value = f.sites; $('fbody').value = f.body;
+    $('fname').disabled = $('fsites').disabled = !!(e && !e.own);
+    $('ferr').textContent = '';
+    $('modal').classList.add('on'); $('fname').focus();
+  }
+  $('fcancel').addEventListener('click', function () { $('modal').classList.remove('on'); });
+  $('fsave').addEventListener('click', function () {
+    if (!$('fname').value.trim()) { $('ferr').textContent = 'Give it a name.'; return; }
+    send({ cmd: 'ext_save', id: editing ? editing.id : '', style: $('fkind').value === 'style',
+           name: $('fname').value, sites: $('fsites').value, body: $('fbody').value });
+    $('modal').classList.remove('on');
+  });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') $('modal').classList.remove('on'); });
+})();
+</script></body></html>

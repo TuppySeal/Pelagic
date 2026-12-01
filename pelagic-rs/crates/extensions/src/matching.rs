@@ -146,8 +146,19 @@ pub fn match_target(url: &str) -> String {
 /// Only web pages and local files get scripts (never Pelagic's own pages, about: or data:).
 pub fn injectable_url(url: &str) -> bool {
     let lower = url.trim_start().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file:")
+    if lower.starts_with("file:") {
+        return true;
+    }
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return false;
+    }
+    // Pelagic's own pages are served as http://pelagic.localhost/…
+    let host = url::Url::parse(url.trim()).ok().and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+    !matches!(host.as_deref(), Some(INTERNAL_HOST))
 }
+
+/// The host of Pelagic's own pages (pelagic://… is served as http://pelagic.localhost/…).
+pub const INTERNAL_HOST: &str = "pelagic.localhost";
 
 /// One script's include and exclude rules.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

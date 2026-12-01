@@ -10,8 +10,13 @@ The Python app in `../atlasbrowser` is still the one that ships until this one c
 | --- | --- | --- |
 | 1 | Window, tabs, address bar, start page, history, bookmarks (folders), downloads, settings | Working |
 | 2 | Ad blocker (EasyList/EasyPrivacy), blocked domains (Pi-hole style), proxy/VPN | Working on Windows (ad blocking needs WebView2 request interception, so not yet on Linux) |
-| 3 | AI panel, providers, agent, automations | Providers ported (`crates/ai`); panel and agent not yet |
-| 4 | Passwords and autofill, profiles, sync, extensions, dark mode, reader | Not yet (reader page HTML is ported) |
+| 3 | AI panel (26 providers, saved keys, instruction sets, No context), browsing agent, automations | Working |
+| 4 | Passwords and autofill, extensions/userscripts, gallery, dark mode, unsafe-site warnings, folder sync, profiles, site permissions, tab groups | Working (see Not yet) |
+
+Not yet: Import from Google (passwords), naming/collapsing tab groups from the strip, extension menu commands in the toolbar, the AI panel's no-AI "Local" mode (`features::automations::run_local` exists), screenshots for the agent, Linux testing.
+
+Features plug in through `src/features/` (one file per feature, see `features/mod.rs`); `tools/HELPER_RULES.md` describes how
+to work on them in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
 
 Data lives in `%LOCALAPPDATA%\Pelagic` (`$XDG_DATA_HOME/Pelagic` on Linux, or `PELAGIC_HOME`). On first start it
 copies bookmarks, bookmark folders and homepage/search/blocking settings from the Python profile, read only.

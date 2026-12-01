@@ -115,7 +115,7 @@ pub fn parse_menu_commands(result: &str) -> Vec<MenuCommand> {
 /// The loader around the scripts: decides per document (and per frame) which scripts run, and when.
 /// `%SCRIPTS%` is a JS array of `{id, frames, runAt, all, inc: [[src, flags]…], exc: […], run: function}`.
 pub(crate) const LOADER: &str = r#"(function () {
-  if (!/^(https?|file):$/.test(location.protocol)) return;
+  if (!/^(https?|file):$/.test(location.protocol) || location.hostname === 'pelagic.localhost') return;
   var done = window.__pelagicExtDone = window.__pelagicExtDone || {};
   var href = location.href.split('#')[0], top = false;
   try { top = window.top === window; } catch (e) {}

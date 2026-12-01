@@ -3,7 +3,7 @@
 # Usage: cdp.ps1 -Match <url substring> -Eval "<js>"            -> prints the JSON result
 #        cdp.ps1 -Match <url substring> -Shot <file.png>         -> saves a screenshot of that webview
 param([string]$Match = "", [string]$Eval = "", [string]$Shot = "", [int]$Port = 9333)
-$targets = Invoke-RestMethod "http://127.0.0.1:$Port/json"
+try { $targets = Invoke-RestMethod "http://127.0.0.1:$Port/json" } catch { $targets = Invoke-RestMethod "http://localhost:$Port/json" }  # WebView2 sometimes listens on ::1 only
 $t = $targets | Where-Object { $_.type -eq "page" -and ($_.url -like "*$Match*" -or $_.title -like "*$Match*") } | Select-Object -First 1
 if (-not $t) { Write-Output "no target matching '$Match'"; exit 1 }
 $ws = New-Object System.Net.WebSockets.ClientWebSocket
