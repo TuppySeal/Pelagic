@@ -16,5 +16,5 @@ ureq = { version = "3.5.2", default-features = false, features = ["native-tls"] 
 url = "2.5.9"
 
 [target."cfg(windows)".dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory"] }
 

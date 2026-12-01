@@ -1,51 +1,58 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Pelagic</title>
 <style>
-:root{--bg:#0f1720;--tab:#16212c;--tab-on:#223142;--fg:#e8eef4;--muted:#93a4b5;--accent:#2FB3B4;--field:#0b131b}
+/* Colours, sizes and line icons match the Python Pelagic (window.py STYLE and icons.py) */
+:root{--bg:#14161c;--tabrow:#0c0e12;--tab:#14161c;--fg:#e6e8ee;--icon:#c9cfdb;--muted:#8b91a3;--accent:#2FB3B4;
+--teal:#5FE0CF;--field:#1d2029;--btn:#1e2129;--btn-line:#2c303c;--btn-hover:#2a2d35;--btn-hover-line:#3a3e4a}
 *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
 font:13px/1.2 "Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
-#tabs{display:flex;align-items:flex-end;height:36px;padding:4px 6px 0;gap:3px;overflow-x:auto;scrollbar-width:none}
-.tab{flex:0 1 220px;min-width:90px;height:32px;display:flex;align-items:center;gap:6px;padding:0 8px 0 10px;
-background:var(--tab);border-radius:8px 8px 0 0;cursor:default;position:relative}
-.tab.on{background:var(--tab-on)} .tab:hover:not(.on){background:#1b2835}
+#tabs{display:flex;align-items:flex-end;height:36px;padding:0 6px;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--tabrow)}
+.tab{flex:0 1 240px;min-width:140px;height:30px;display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;
+background:transparent;color:#aeb3c2;border-radius:8px 8px 0 0;cursor:default;position:relative}
+.tab.on{background:var(--tab);color:var(--fg)} .tab:hover:not(.on){background:#1a1c24}
 .tab .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tab .x{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;color:var(--muted);font-size:14px}
-.tab .x:hover{background:#ffffff22;color:#fff}
+.tab .x{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;flex:none}
+.tab .x svg{width:14px;height:14px} .tab .x:hover{background:#2a2d35}
 .tab .spin{width:10px;height:10px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;
 animation:s .8s linear infinite;flex:none} @keyframes s{to{transform:rotate(360deg)}}
 .tab.group{box-shadow:inset 0 2px 0 var(--gc)}
-#new{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;font-size:18px;color:var(--muted);flex:none;margin-bottom:2px}
-#new:hover{background:#ffffff18;color:#fff}
-#bar{display:flex;align-items:center;gap:4px;height:40px;padding:0 8px;background:var(--tab-on)}
-button{background:none;border:0;color:var(--fg);width:30px;height:30px;border-radius:6px;font-size:16px;cursor:default;flex:none}
-button:hover{background:#ffffff18} button:disabled{opacity:.35}
-#addr{flex:1;height:30px;border-radius:15px;border:1px solid #2b3b4c;background:var(--field);color:var(--fg);
+#new{width:28px;height:26px;border-radius:6px;display:grid;place-items:center;flex:none;margin:0 2px 2px}
+#new:hover{background:var(--btn-hover)} #new svg{width:18px;height:18px}
+#bar{display:flex;align-items:center;gap:4px;height:40px;padding:0 8px;background:var(--bg)}
+svg{fill:none;stroke:var(--icon);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+button{background:var(--btn);border:1px solid var(--btn-line);color:var(--fg);width:34px;height:32px;border-radius:9px;
+padding:0;cursor:default;flex:none;display:grid;place-items:center;position:relative}
+button svg{width:20px;height:20px}
+button:hover{background:var(--btn-hover);border-color:var(--btn-hover-line)} button:active{background:#33363f}
+button:disabled{background:#191b22;border-color:#23262f} button:disabled svg{stroke:#575d6e}
+#addr{flex:1;height:32px;border-radius:16px;border:1px solid #262a36;background:var(--field);color:var(--fg);
 padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-select:text}
 #addr:focus{border-color:var(--accent)}
-#star.on{color:#f5c84c}
-#shield{font-size:12px;width:auto;padding:0 8px;color:var(--muted)}
-#info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d3a4a;border-top:1px solid #ffffff10}
+button.glyph{font-size:17px;color:var(--icon)} #star.on{color:#f5c84c}
+.badge{position:absolute;right:-2px;bottom:-2px;min-width:14px;height:13px;padding:0 3px;border-radius:7px;
+background:#1B8C9A;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Segoe UI",sans-serif;text-align:center;display:none}
+#info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d2029;border-top:1px solid #2b3040}
 #info .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#info button{width:auto;padding:0 12px;height:26px;font-size:13px;border:1px solid #2b3b4c;background:#0b131b}
-#marks{display:flex;align-items:center;gap:2px;height:28px;padding:0 8px;background:var(--tab-on);border-top:1px solid #ffffff10;overflow:hidden}
-#marks a{color:var(--fg);text-decoration:none;padding:4px 8px;border-radius:5px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
-#marks a:hover{background:#ffffff18} #marks .empty{color:var(--muted);padding:0 6px}
+#info button{width:auto;padding:0 12px;height:26px;font-size:13px;border-radius:8px}
+#marks{display:flex;align-items:center;gap:4px;height:28px;padding:0 8px 2px;background:var(--bg);overflow:hidden}
+#marks a{color:var(--fg);text-decoration:none;padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+#marks a:hover{background:var(--btn-hover)} #marks .empty{color:var(--muted);padding:0 6px}
 </style></head><body>
-<div id="tabs"><div id="new" title="New tab (Ctrl+T)">+</div></div>
+<div id="tabs"><div id="new" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
 <div id="bar">
-  <button id="back" title="Back (Alt+Left)">&#8592;</button>
-  <button id="fwd" title="Forward (Alt+Right)">&#8594;</button>
-  <button id="reload" title="Reload (Ctrl+R)">&#8635;</button>
-  <button id="home" title="Home">&#8962;</button>
+  <button id="back" title="Back (Alt+&#8592;)"><svg viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 5L4.5 10L9.5 15"/></svg></button>
+  <button id="fwd" title="Forward (Alt+&#8594;)"><svg viewBox="0 0 20 20"><path d="M4 10H15.5M10.5 5L15.5 10L10.5 15"/></svg></button>
+  <button id="reload" title="Reload (F5)"><svg viewBox="0 0 20 20"><path d="M13 4.8A6 6 0 1 0 15.91 11.04"/><path d="M12.6 2.9L13.4 5.2L11 6.1"/></svg></button>
+  <button id="home" title="Home"><svg viewBox="0 0 20 20"><path d="M3 10L10 3.6L17 10M5.3 8.4V16.5H14.7V8.4"/></svg></button>
   <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
   <datalist id="sugg"></datalist>
-  <button id="star" title="Bookmark this page (Ctrl+D)">&#9734;</button>
-  <button id="ai" title="AI assistant (Ctrl+Shift+A)">&#10022;</button>
-  <button id="shield" title="Ads and trackers blocked on this page"></button>
-  <button id="hist" title="History (Ctrl+H)">&#128337;</button>
-  <button id="bms" title="Bookmarks (Ctrl+Shift+O)">&#128278;</button>
-  <button id="dls" title="Downloads (Ctrl+J)">&#11015;</button>
-  <button id="set" title="Settings">&#9881;</button>
+  <button id="star" class="glyph" title="Bookmark this page (Ctrl+D)">&#9734;</button>
+  <button id="ai" title="Pelagic AI (Ctrl+Shift+A)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" style="stroke-width:1.5"/><path d="M3 8.2C5.2 6 7.6 6 10 7.8C12.4 9.4 14.8 9.4 17 7.2" style="stroke-width:1.5"/><circle cx="11.4" cy="12.9" r="3.7" style="stroke:none;fill:var(--icon);opacity:.24"/><circle cx="11.4" cy="12.9" r="2" style="stroke:none;fill:var(--icon)"/><circle cx="6.4" cy="13.8" r=".9" style="stroke:none;fill:var(--icon)"/></svg></button>
+  <button id="shield" title="Ads and trackers blocked on this page (click to pause on this site)"><svg viewBox="0 0 20 20"><path d="M10 2.6L16 5V9.6C16 13.4 13.4 16.2 10 17.4C6.6 16.2 4 13.4 4 9.6V5Z"/></svg><span class="badge" id="blocked"></span></button>
+  <button id="hist" title="History (Ctrl+H)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.8"/><path d="M10 6V10L12.8 11.8"/></svg></button>
+  <button id="bms" title="Bookmarks (Ctrl+Shift+O)"><svg viewBox="0 0 20 20"><path d="M5.5 3H14.5V17L10 13.4L5.5 17Z"/></svg></button>
+  <button id="dls" class="glyph" title="Downloads (Ctrl+J)">&#11015;</button>
+  <button id="set" title="Settings"><svg viewBox="0 0 20 20"><path d="M15.60 10.00L18.20 10.00M13.96 13.96L15.80 15.80M10.00 15.60L10.00 18.20M6.04 13.96L4.20 15.80M4.40 10.00L1.80 10.00M6.04 6.04L4.20 4.20M10.00 4.40L10.00 1.80M13.96 6.04L15.80 4.20" style="stroke-width:2.6;stroke-linecap:butt"/><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.1"/></svg></button>
 </div>
 <div id="marks"></div>
 <div id="info"><span class="t"></span></div>
@@ -65,20 +72,22 @@ window.render = (s) => {
     if (t.group) d.style.setProperty('--gc', t.group);
     d.title = t.title + '\n' + t.url;
     d.innerHTML = (t.loading ? '<span class="spin"></span>' : '') + '<span class="t">' + esc(t.title || 'New tab') +
-      '</span><span class="x" title="Close tab (Ctrl+W)">&times;</span>';
+      '</span><span class="x" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
     d.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); send('close', {id: t.id}); } };
-    d.onclick = (e) => { if (e.target.classList.contains('x')) send('close', {id: t.id}); else send('select', {id: t.id}); };
+    d.onclick = (e) => { if (e.target.closest('.x')) send('close', {id: t.id}); else send('select', {id: t.id}); };
     strip.insertBefore(d, $('new'));
   }
   if (!editing) $('addr').value = s.url || '';
   $('back').disabled = !s.canBack; $('fwd').disabled = !s.canForward;
-  $('star').className = s.bookmarked ? 'on' : ''; $('star').innerHTML = s.bookmarked ? '&#9733;' : '&#9734;';
+  $('star').className = 'glyph' + (s.bookmarked ? ' on' : ''); $('star').innerHTML = s.bookmarked ? '&#9733;' : '&#9734;';
   $('star').disabled = !s.canBookmark;
-  $('shield').textContent = s.blocked ? ('⛨ ' + s.blocked) : '';
-  $('shield').style.display = s.blocked ? '' : 'none';
+  $('star').title = s.bookmarked ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+  const n = s.blocked || 0;
+  $('blocked').textContent = n > 99 ? '99+' : String(n); $('blocked').style.display = n ? 'block' : 'none';
+  $('shield').style.display = n ? '' : 'none';
   const m = $('marks');
   m.style.display = s.barVisible ? 'flex' : 'none';
-  m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with ☆ show here</span>';
+  m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with the star show here</span>';
   for (const b of s.bookmarks || []) {
     const a = document.createElement('a');
     a.href = '#'; a.textContent = b.title || b.url; a.title = b.url;
@@ -117,7 +126,7 @@ $('ai').onclick = () => send('panel');
 $('hist').onclick = () => send('open', {url: 'pelagic://history', newTab: true});
 $('bms').onclick = () => send('open', {url: 'pelagic://bookmarks', newTab: true});
 $('dls').onclick = () => send('open', {url: 'pelagic://downloads', newTab: true});
-$('set').onclick = () => send('open', {url: 'pelagic://settings', newTab: true});
+$('set').onclick = () => send('menu');
 const addr = $('addr');
 addr.onfocus = () => { editing = true; setTimeout(() => addr.select(), 0); };
 addr.onblur = () => { editing = false; addr.value = state.url || ''; };

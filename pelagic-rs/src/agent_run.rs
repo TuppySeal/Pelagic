@@ -100,7 +100,8 @@ fn html_to_plain(html: &str) -> String {
 impl App {
     pub fn page_state(&self) -> PageState {
         PageState {
-            tabs: self.tabs.iter().map(|t| TabView { id: t.id as TabId, title: t.title.clone(), url: t.url.clone(), group: None }).collect(),
+            tabs: self.tabs.iter().map(|t| TabView { id: t.id as TabId, title: t.title.clone(), url: t.url.clone(),
+                                    group: crate::features::platform::group_name(self, t.id) }).collect(),
             selected: self.tabs.get(self.active).map(|t| t.id as TabId).unwrap_or(0),
         }
     }

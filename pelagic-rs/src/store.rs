@@ -326,6 +326,11 @@ impl Store {
         out
     }
 
+    /// History was changed from outside (sync): save it on the next flush.
+    pub fn mark_history_changed(&mut self) {
+        self.history_dirty = true;
+    }
+
     pub fn flush(&mut self) {
         if self.history_dirty {
             write_atomic(&self.root.join("history.json"), &serde_json::to_string(&self.history).unwrap_or_default());
@@ -351,6 +356,12 @@ pub fn is_internal(url: &str) -> bool {
 pub fn display_url(url: &str) -> String {
     for p in [INTERNAL_PREFIX, "https://pelagic.localhost/"] {
         if let Some(rest) = url.strip_prefix(p) {
+            // the unsafe-site warning stands for the address it stopped
+            if let Some(q) = rest.strip_prefix("unsafe?") {
+                if let Some(target) = q.split('&').find_map(|kv| kv.strip_prefix("url=")) {
+                    return urlencoding::decode(target).map(|c| c.to_string()).unwrap_or_default();
+                }
+            }
             let name = rest.trim_end_matches('/');
             return if name.is_empty() || name == "start" { String::new() } else { format!("pelagic://{name}") };
         }

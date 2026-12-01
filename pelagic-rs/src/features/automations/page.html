@@ -1,0 +1,94 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Automations</title>
+<style>
+html,body{margin:0;min-height:100vh}
+body{color:#E3F6F4;font:14px "Segoe UI",sans-serif;background:#04162B}
+.bg{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#0B4A6B,#04162B 65%);z-index:-1}
+header{max-width:900px;margin:0 auto;padding:26px 22px 4px}
+h1{font-size:28px;font-weight:600;margin:0 0 6px;letter-spacing:-.3px;text-shadow:0 2px 12px rgba(0,0,0,.25)}
+.lead{color:#a9c4ca;margin:0}
+main{max-width:900px;margin:0 auto;padding:8px 22px 60px}
+.card{background:rgba(10,34,54,.72);border:1px solid rgba(127,227,218,.14);border-radius:12px;overflow:hidden;margin:14px 0}
+.card h3{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#7FE3DA;border-bottom:1px solid rgba(127,227,218,.12)}
+.w{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(127,227,218,.07)}
+.w:last-child{border-bottom:0}.w:hover{background:rgba(255,255,255,.04)}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;background:#2FB3B4;box-shadow:0 0 8px #5FF0D6}
+.dot.off{background:none;border:1px solid #a9c4ca;box-shadow:none}.dot.busy{background:#e6b84a;box-shadow:0 0 8px #e6b84a}
+.txt{flex:1;min-width:0}.n{font-weight:600}.d{color:#a9c4ca;font-size:12.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{font-size:12.5px;margin-top:2px;color:#E3F6F4}.st.m{color:#7FE3DA}.st.e{color:#ffb4a9}
+.acts{display:flex;gap:6px;flex:none}
+.btn{padding:7px 14px;border-radius:8px;border:1px solid rgba(127,227,218,.25);background:rgba(10,34,54,.85);color:#E3F6F4;font:13px "Segoe UI",sans-serif;cursor:pointer}
+.btn:hover{border-color:#5FE0CF}.btn.primary{background:#1B8C9A;border-color:#2FB3B4;color:#fff}.btn.danger{color:#ffb4a9;border-color:rgba(255,140,120,.35)}
+.empty{text-align:center;color:#a9c4ca;padding:30px 14px}
+form{padding:12px 14px;display:grid;grid-template-columns:140px 1fr;gap:9px 12px;align-items:center}
+form label.k{color:#a9c4ca;font-size:13px}
+input[type=text],input[type=number],select,textarea{box-sizing:border-box;width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(127,227,218,.25);
+background:rgba(4,22,43,.9);color:#fff;font:inherit;outline:none}
+input:focus,select:focus,textarea:focus{border-color:#5FE0CF}
+textarea{height:62px;resize:vertical}
+.row2{display:flex;gap:8px}.row2 input{flex:1}.row2 select{width:140px}
+.checks{grid-column:1/3;display:flex;flex-wrap:wrap;gap:6px 18px}.checks label{display:flex;gap:7px;align-items:center}
+input[type=checkbox]{accent-color:#2FB3B4}
+.full{grid-column:1/3}.note{color:#a9c4ca;font-size:12.5px}
+#msg{min-height:18px;font-size:13px}#msg.err{color:#ffb4a9}#msg.ok{color:#7FE3DA}
+</style></head><body><div class="bg"></div>
+<header><h1>Automations</h1>
+<p class="lead">Automations check pages in the background and wake you (or the AI) only when their condition is met. They cost no tokens while waiting.</p></header>
+<main>
+<section class="card"><h3>Your automations</h3><div id="list"></div></section>
+<section class="card"><h3>New automation</h3>
+<form id="f" autocomplete="off">
+<label class="k" for="name">Name</label><input type="text" id="name" placeholder="e.g. PS5 back in stock">
+<label class="k" for="url">Page address</label><input type="text" id="url" placeholder="https://…">
+<label class="k" for="every">Check every</label><div class="row2"><input type="number" id="every" min="1" max="9999" step="any" value="30">
+<select id="unit"><option value="1">seconds</option><option value="60">minutes</option><option value="3600">hours</option></select></div>
+<label class="k" for="kind">Wake me when</label><select id="kind">
+<option value="text">Page shows this text</option><option value="gone">This text disappears</option><option value="changed">Page changes</option>
+<option value="number&lt;">Number goes below…</option><option value="number&gt;">Number goes above…</option>
+<option value="element">A button/link appears</option><option value="none">No condition — just repeat the steps</option></select>
+<label class="k" for="value">Value</label><input type="text" id="value" placeholder="text / number / control label">
+<label class="k" for="near">Near</label><input type="text" id="near" placeholder="optional: only look next to this word (e.g. Price)">
+<label class="k" for="steps">Steps</label><textarea id="steps" placeholder="Optional steps to run each time, one per line, in plain words:&#10;click Refresh&#10;scroll down"></textarea>
+<div class="checks"><label><input type="checkbox" id="t_notify" checked> Show a notification</label>
+<label><input type="checkbox" id="t_beep"> Play a sound</label><label><input type="checkbox" id="t_open"> Open the page in a tab</label>
+<label><input type="checkbox" id="t_ask"> Ask the AI about the page (spends tokens, once)</label></div>
+<input class="full" type="text" id="ask" placeholder="What should the AI tell you? (optional)">
+<div class="checks"><label><input type="checkbox" id="once" checked> Stop after the first match</label></div>
+<div class="full note">Checks run in an invisible tab with your logged-in sessions. No AI is used until a match.</div>
+<div class="full" style="display:flex;gap:10px;align-items:center"><button class="btn primary" type="submit" id="create">Create automation</button><span id="msg"></span></div>
+</form></section>
+</main>
+<script nonce="__NONCE__">
+(function(){
+var L=__DATA__,last=__LAST__;
+function send(m){try{window.ipc.postMessage(JSON.stringify(m));}catch(e){}}
+function $(s){return document.querySelector(s);}
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+if(last&&/^https?:/i.test(last))$('#url').value=last;
+function row(w){var r=el('div','w');r.appendChild(el('span','dot'+(w.busy?' busy':(w.enabled?'':' off'))));
+ var t=el('div','txt');t.appendChild(el('div','n',w.name));
+ t.appendChild(el('div','d','every '+w.every+'s — '+w.when+'   ·   '+w.url));
+ var s=el('div','st'+(/^MATCHED|^done/.test(w.status)?' m':(/^error|^paused:/.test(w.status)?' e':'')),
+   w.status+'   ·   '+w.runs+' checks, '+w.matches+' matches');t.appendChild(s);r.appendChild(t);
+ var a=el('div','acts');function b(label,cmd,cls){var x=el('button','btn'+(cls?' '+cls:''),label);
+  x.addEventListener('click',function(){send({cmd:cmd,id:w.id});});a.appendChild(x);}
+ b(w.enabled?'Pause':'Resume','automations_toggle');b('Check now','automations_run');b('Delete','automations_delete','danger');
+ r.appendChild(a);return r;}
+function render(){var list=$('#list');list.textContent='';
+ if(!L.length){list.appendChild(el('div','empty','No automations yet. Create one below, or in Local mode say: refresh every 30 seconds until “in stock” appears and notify me'));return;}
+ L.forEach(function(w){list.appendChild(row(w));});}
+window.pelagicUpdate=function(u){if(typeof u==='string')u=JSON.parse(u);if(!u)return;
+ if(u.watchers){L=u.watchers;render();}
+ if(u.msg!=null){var m=$('#msg');m.textContent=u.msg;m.className=u.ok?'ok':'err';if(u.ok){$('#name').value='';$('#value').value='';$('#steps').value='';$('#near').value='';$('#ask').value='';}}};
+function kindChanged(){var k=$('#kind').value;$('#value').disabled=(k==='changed'||k==='none');$('#near').disabled=(k==='changed'||k==='none'||k==='element');}
+$('#kind').addEventListener('change',kindChanged);kindChanged();
+$('#f').addEventListener('submit',function(ev){ev.preventDefault();
+ var then=[];[['notify','#t_notify'],['beep','#t_beep'],['open','#t_open'],['ask_ai','#t_ask']].forEach(function(p){if($(p[1]).checked)then.push(p[0]);});
+ send({cmd:'automations_new',name:$('#name').value,url:$('#url').value.trim(),every:parseFloat($('#every').value)||0,
+   unit:parseFloat($('#unit').value)||1,kind:$('#kind').value,value:$('#value').value.trim(),near:$('#near').value.trim(),
+   steps:$('#steps').value,then:then,ask:$('#ask').value,once:$('#once').checked});
+ var m=$('#msg');m.textContent='Creating…';m.className='';});
+render();
+})();
+</script></body></html>

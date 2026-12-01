@@ -2,6 +2,7 @@
 //! API-key part of store). Files stay compatible with what the Python app wrote.
 
 pub mod autofill;
+pub mod clipboard;
 pub mod crypto;
 mod csv;
 mod encfile;

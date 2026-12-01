@@ -241,6 +241,9 @@ impl App {
         let downloads = self.downloads.clone();
         let dl_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
         let extra_scripts = self.features_init_scripts();
+        let perm = features::platform::permission_check(self);
+        let dl_check = features::platform::download_check(self);
+        let ui = self.ui();
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
         let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.panel_open), self.infobar_open.get(), &self.window);
@@ -248,7 +251,12 @@ impl App {
         for js in extra_scripts {
             builder = builder.with_initialization_script(js);
         }
+        let perm_url = page_url.clone();
         let view = builder
+            .with_permission_handler(move |kind| {
+                let page = perm_url.lock().map(|p| p.clone()).unwrap_or_default();
+                perm(id, &page, kind)
+            })
             .with_url(&url)
             .with_bounds(bounds)
             .with_visible(!background || self.tabs.is_empty())
@@ -293,6 +301,11 @@ impl App {
                 NewWindowResponse::Deny
             })
             .with_download_started_handler(move |url, path| {
+                // downloads from sites on the unsafe-site lists are refused
+                if let Some(why) = dl_check(&url) {
+                    ui.run(move |app| app.show_infobar("unsafe-download", &why, &[("", "OK")]));
+                    return false;
+                }
                 let target = unique_download_path(&dl_dir, &url, path);
                 *path = target.clone();
                 let _ = p5.send_event(Ev::DownloadStarted { url, path: target });
@@ -554,8 +567,24 @@ impl App {
                     let _ = t.view.focus();
                 }
             }
+            c if c.starts_with("group_") || c == "ungroup_tabs" => {
+                if features::platform::internal_command(self, msg).is_some() {
+                    self.render();
+                }
+            }
+            "menu" => self.show_infobar("menu", "", &[
+                ("pelagic://settings", "Settings"), ("pelagic://passwords", "Passwords"), ("pelagic://extensions", "Extensions"),
+                ("pelagic://automations", "Automations"), ("pelagic://sync", "Sync"), ("pelagic://profiles", "Profiles"),
+                ("", "Close")]),
             "infobar" => {
                 let (id, c) = (msg["id"].as_str().unwrap_or("").to_string(), msg["choice"].as_str().unwrap_or("").to_string());
+                self.hide_infobar(&id);
+                if id == "menu" {
+                    if !c.is_empty() {
+                        self.open(&c, true);
+                    }
+                    return;
+                }
                 self.features_infobar(&id, &c);
             }
             "adblock_toggle" => {

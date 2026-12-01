@@ -119,13 +119,20 @@ fn settings_page(store: &Store) -> String {
 body{{margin:0;background:#0f1720;color:#e8eef4;font:14px/1.5 'Segoe UI',system-ui,sans-serif}}
 main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#9ccaf5}}
 input,select,textarea{{background:#0b131b;color:#e8eef4;border:1px solid #2b3b4c;border-radius:6px;padding:5px 8px;font:inherit}}
-textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{{display:block;margin:6px 0}}
+textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{{display:block;margin:6px 0}} .lnk{{color:#9ccaf5;cursor:pointer}}
 </style></head><body><main><h1>Settings</h1>
 <h2>General</h2>
 <label>Search engine <select data-k=search_engine>{opts}</select></label>
 <label>Home page <input data-k=home value="{home}" placeholder="pelagic://start"></label>
 <label><input type=checkbox data-k=bookmarks_bar {bar}> Show the bookmarks bar</label>
 <label><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
+<h2>Privacy and safety</h2>
+<label><input type=checkbox data-k=safe_browsing {safe}> Warn me before opening dangerous or deceptive sites</label>
+<div class=muted>Checked on this computer against public phishing and malware lists; the sites you visit aren't sent anywhere.</div>
+<p><span class=lnk data-open="pelagic://passwords">Passwords</span> · <span class=lnk data-open="pelagic://autofill">Addresses and cards</span> ·
+<span class=lnk data-open="pelagic://permissions">Site permissions</span> · <span class=lnk data-open="pelagic://extensions">Extensions</span> ·
+<span class=lnk data-open="pelagic://automations">Automations</span> · <span class=lnk data-open="pelagic://sync">Sync</span> ·
+<span class=lnk data-open="pelagic://profiles">Profiles</span></p>
 <h2>Ads and blocked domains</h2>
 <label><input type=checkbox data-k=adblock {ad}> Block ads and trackers (EasyList and EasyPrivacy)</label>
 <label><input type=checkbox data-k=domain_block {db}> Block these domains and their subdomains everywhere (like Pi-hole)</label>
@@ -145,11 +152,12 @@ document.querySelectorAll('[data-k]').forEach(el=>el.addEventListener('change',(
   if (el.hasAttribute('data-lines')) v = el.value.split('\n').map(s=>s.trim()).filter(Boolean);
   send('set',{{key:el.dataset.k,value:v}});
 }}));
+document.querySelectorAll('[data-open]').forEach(a=>a.addEventListener('click',e=>{{e.preventDefault();send('open',{{url:a.dataset.open,newTab:false}});}}));
 const proxy=()=>send('set',{{key:'proxy',value:{{mode:pmode.value,host:phost.value.trim(),port:pport.value.trim()}}}});
 [pmode,phost,pport].forEach(e=>e.addEventListener('change',proxy));
 </script></body></html>"#,
         home = esc(&store.get_str("home")), bar = checked("bookmarks_bar", true), ask = checked("download_ask", false),
-        ad = checked("adblock", true), db = checked("domain_block", true),
+        ad = checked("adblock", true), db = checked("domain_block", true), safe = checked("safe_browsing", true),
         blocked = esc(&lines("blocked_domains")), lists = esc(&lines("blocklist_urls")), allowed = esc(&lines("allowed_domains")),
         phost = p("host"), pport = p("port"))
 }
@@ -250,7 +258,8 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
         "set" => {
             let key = s("key");
             let allowed = key.starts_with("home") || matches!(key.as_str(), "search_engine" | "bookmarks_bar" | "download_ask"
-                | "adblock" | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls" | "proxy");
+                | "adblock" | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls" | "proxy"
+                | "safe_browsing");
             if !allowed { return Effect::None; }
             store.set(&key, msg["value"].clone());
             drop(store);
