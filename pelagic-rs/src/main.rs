@@ -7,6 +7,7 @@
 
 mod agent_run;
 mod devtools;
+mod features;
 mod intercept;
 mod pages_glue;
 mod panel;
@@ -30,6 +31,7 @@ use wry::{
 
 const TOOLBAR_H: f64 = 76.0; // tab strip + toolbar
 const MARKS_H: f64 = 28.0; // bookmarks bar
+const INFOBAR_H: f64 = 36.0; // "Save password?" and similar bars
 
 /// Sent to every web page: forwards browser shortcuts to the app (pages can't see the app otherwise).
 const PAGE_SCRIPT: &str = r#"
@@ -85,6 +87,10 @@ pub enum Ev {
     /// Typing into the focused field passed the safety check.
     AgentType { run: u64, tab: agent::TabId, text: String, plain: String, paste_js: String,
                 format: Option<agent::TextFormat>, submit: bool, field: Value },
+    /// Every 2 seconds (features::tick).
+    Tick,
+    /// A navigation check (features) wants this tab to show another page instead.
+    Redirect { tab: u32, url: String },
 }
 
 pub struct Tab {
@@ -131,6 +137,8 @@ pub struct App {
     agent_run: u64,
     agent_provider: Option<(ai::Provider, String, Arc<ai::Meter>)>,
     pending_confirm: Option<(agent::TabId, agent::Step)>,
+    pub features: features::Features,
+    infobar_open: std::cell::Cell<bool>,
 }
 
 fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
@@ -156,12 +164,26 @@ fn panel_rect(window: &Window, bar: bool) -> Rect {
 }
 
 fn chrome_rect(window: &Window, bar: bool) -> Rect {
+    chrome_rect_with(window, bar, false)
+}
+
+fn chrome_rect_with(window: &Window, bar: bool, infobar: bool) -> Rect {
     let scale = window.scale_factor();
     let size = window.inner_size().to_logical::<f64>(scale);
-    Rect {
-        position: LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(size.width, TOOLBAR_H + if bar { MARKS_H } else { 0.0 }).into(),
+    let h = TOOLBAR_H + if bar { MARKS_H } else { 0.0 } + if infobar { INFOBAR_H } else { 0.0 };
+    Rect { position: LogicalPosition::new(0.0, 0.0).into(), size: LogicalSize::new(size.width, h).into() }
+}
+
+/// Moves a rect down by the info bar's height when it's showing.
+fn below_infobar(mut r: Rect, infobar: bool, window: &Window) -> Rect {
+    if infobar {
+        let scale = window.scale_factor();
+        let pos = r.position.to_logical::<f64>(scale);
+        let size = r.size.to_logical::<f64>(scale);
+        r.position = LogicalPosition::new(pos.x, pos.y + INFOBAR_H).into();
+        r.size = LogicalSize::new(size.width, (size.height - INFOBAR_H).max(0.0)).into();
     }
+    r
 }
 
 fn unique_download_path(dir: &PathBuf, url: &str, suggested: &PathBuf) -> PathBuf {
@@ -207,8 +229,15 @@ impl App {
         let store = self.store.clone();
         let downloads = self.downloads.clone();
         let dl_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
-        let bounds = content_rect(&self.window, self.bar_visible(), self.panel_open);
-        let view = WebViewBuilder::new_with_web_context(&mut self.context)
+        let extra_scripts = self.features_init_scripts();
+        let nav_checks = self.features_nav_checks();
+        let p8 = p.clone();
+        let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.panel_open), self.infobar_open.get(), &self.window);
+        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context);
+        for js in extra_scripts {
+            builder = builder.with_initialization_script(js);
+        }
+        let view = builder
             .with_url(&url)
             .with_bounds(bounds)
             .with_visible(!background || self.tabs.is_empty())
@@ -233,6 +262,12 @@ impl App {
                 if let Some(domain) = filters.blocked_domain(&intercept::host_of(&url)) {
                     let _ = p6.send_event(Ev::ShowBlocked { tab: id, url, domain });
                     return false;
+                }
+                for check in &nav_checks {
+                    if let Some(instead) = check(id, &url) {
+                        let _ = p8.send_event(Ev::Redirect { tab: id, url: instead });
+                        return false;
+                    }
                 }
                 true
             })
@@ -315,13 +350,19 @@ impl App {
 
     fn layout(&self) {
         let bar = self.bar_visible();
-        let _ = self.chrome.set_bounds(chrome_rect(&self.window, bar));
-        let r = content_rect(&self.window, bar, self.panel_open);
+        let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.infobar_open.get()));
+        self.layout_content();
+    }
+
+    fn layout_content(&self) {
+        let bar = self.bar_visible();
+        let ib = self.infobar_open.get();
+        let r = below_infobar(content_rect(&self.window, bar, self.panel_open), ib, &self.window);
         for t in &self.tabs {
             let _ = t.view.set_bounds(r);
         }
         if let Some(p) = &self.panel {
-            let _ = p.set_bounds(panel_rect(&self.window, bar));
+            let _ = p.set_bounds(below_infobar(panel_rect(&self.window, bar), ib, &self.window));
             let _ = p.set_visible(self.panel_open);
         }
     }
@@ -368,6 +409,7 @@ impl App {
                 "url": display_url(&t.url),
                 "loading": t.loading,
                 "active": n == self.active,
+                "group": self.features_tab_group(t.id),
             })).collect::<Vec<_>>(),
             "url": display_url(&url),
             "canBack": true, "canForward": true,
@@ -501,6 +543,10 @@ impl App {
                     let _ = t.view.focus();
                 }
             }
+            "infobar" => {
+                let (id, c) = (msg["id"].as_str().unwrap_or("").to_string(), msg["choice"].as_str().unwrap_or("").to_string());
+                self.features_infobar(&id, &c);
+            }
             "adblock_toggle" => {
                 // pause or resume the ad blocker on this site
                 let Some(host) = self.current().map(|t| intercept::host_of(&t.url)) else { return };
@@ -537,6 +583,7 @@ impl App {
             return;
         }
         if !is_internal(origin) {
+            self.features_page_message(tab, origin, msg);
             return; // only Pelagic's own pages can do more
         }
         let _ = tab;
@@ -588,6 +635,43 @@ impl App {
         store.set("allowed_domains", json!(settings.allowed_domains));
     }
 
+    /// Shows a bar under the toolbar (e.g. "Save password?") with buttons; a press calls features::infobar(id, cmd).
+    /// `buttons` are (cmd, label) pairs. Call hide_infobar(id) to take it away.
+    pub fn show_infobar(&self, id: &str, text: &str, buttons: &[(&str, &str)]) {
+        let b: Vec<Value> = buttons.iter().map(|(c, l)| json!({"cmd": c, "label": l})).collect();
+        let _ = self.chrome.evaluate_script(&format!("window.infobar && window.infobar({})",
+                                                     json!({"id": id, "text": text, "buttons": b})));
+        let bar = self.bar_visible();
+        let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, true));
+        self.infobar_open.set(true);
+        self.layout_content();
+    }
+
+    pub fn hide_infobar(&self, id: &str) {
+        let _ = self.chrome.evaluate_script(&format!("window.infobar && window.infobar({})", json!({"id": id, "hide": true})));
+        self.infobar_open.set(false);
+        self.layout();
+    }
+
+    /// The tab currently shown, and its id.
+    pub fn active_tab_id(&self) -> Option<u32> {
+        self.tabs.get(self.active).map(|t| t.id)
+    }
+
+    /// The webview of a tab, by id (for features that run scripts in pages).
+    pub fn tab_webview(&self, tab: u32) -> Option<&WebView> {
+        self.tabs.iter().find(|t| t.id == tab).map(|t| &t.view)
+    }
+
+    /// The URL a tab is showing.
+    pub fn tab_url(&self, tab: u32) -> Option<String> {
+        self.tabs.iter().find(|t| t.id == tab).map(|t| t.url.clone())
+    }
+
+    pub fn event_proxy(&self) -> EventLoopProxy<Ev> {
+        self.proxy.clone()
+    }
+
     pub fn push_to_tab(&self, tab: u32, js: &str) {
         if let Some(i) = self.index_of(tab) {
             let _ = self.tabs[i].view.evaluate_script(js);
@@ -635,10 +719,17 @@ impl App {
                         let title = t.title.clone();
                         self.store.lock().unwrap().add_history(&url, &title);
                     }
+                    self.features_page_load(tab, &url, !started);
                     self.render();
                 }
             }
             Ev::OpenTab { url, background } => self.new_tab(Some(url), background),
+            Ev::Tick => self.features_tick(),
+            Ev::Redirect { tab, url } => {
+                if let Some(i) = self.index_of(tab) {
+                    let _ = self.tabs[i].view.load_url(&url);
+                }
+            }
             Ev::ShowBlocked { tab, url, domain } => {
                 if let Some(i) = self.index_of(tab) {
                     let host = intercept::host_of(&url);
@@ -762,6 +853,8 @@ fn main() -> wry::Result<()> {
         agent_run: 0,
         agent_provider: None,
         pending_confirm: None,
+        features: Default::default(),
+        infobar_open: std::cell::Cell::new(false),
     };
     app.refresh_domains();
     load_api_keys(&app.api_keys, &root);
@@ -773,12 +866,20 @@ fn main() -> wry::Result<()> {
             app.open(&u, true);
         }
     }
+    app.features_start();
+    let ticker = app.proxy.clone();
+    std::thread::spawn(move || {
+        while ticker.send_event(Ev::Tick).is_ok() {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
 
     event_loop.run(move |event, _target: &EventLoopWindowTarget<Ev>, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                app.features_exit();
                 app.store.lock().unwrap().flush();
                 *control_flow = ControlFlow::Exit;
             }

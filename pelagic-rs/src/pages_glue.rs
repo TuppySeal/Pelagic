@@ -41,7 +41,10 @@ pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>
             netfilter::blocklist::build_page(q.get("host").map(String::as_str).unwrap_or(""),
                                              q.get("domain").map(String::as_str).unwrap_or(""))
         }
-        _ => return not_found(),
+        other => match crate::features::features_serve(&store, other, &query) {
+            Some(h) => h,
+            None => return not_found(),
+        },
     };
     html_response(html)
 }
@@ -256,7 +259,10 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
             }
             if key == "bookmarks_bar" { Effect::Layout } else { Effect::Render }
         }
-        _ => Effect::None,
+        _ => {
+            drop(store);
+            app.features_internal_command(msg).unwrap_or(Effect::None)
+        }
     }
 }
 

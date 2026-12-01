@@ -24,6 +24,9 @@ padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-selec
 #addr:focus{border-color:var(--accent)}
 #star.on{color:#f5c84c}
 #shield{font-size:12px;width:auto;padding:0 8px;color:var(--muted)}
+#info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d3a4a;border-top:1px solid #ffffff10}
+#info .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#info button{width:auto;padding:0 12px;height:26px;font-size:13px;border:1px solid #2b3b4c;background:#0b131b}
 #marks{display:flex;align-items:center;gap:2px;height:28px;padding:0 8px;background:var(--tab-on);border-top:1px solid #ffffff10;overflow:hidden}
 #marks a{color:var(--fg);text-decoration:none;padding:4px 8px;border-radius:5px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
 #marks a:hover{background:#ffffff18} #marks .empty{color:var(--muted);padding:0 6px}
@@ -45,6 +48,7 @@ padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-selec
   <button id="set" title="Settings">&#9881;</button>
 </div>
 <div id="marks"></div>
+<div id="info"><span class="t"></span></div>
 <script>
 const send = (cmd, extra) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, extra || {})));
 const $ = (id) => document.getElementById(id);
@@ -85,6 +89,20 @@ window.render = (s) => {
 };
 window.suggestions = (items) => {
   $('sugg').innerHTML = items.map(([u, t]) => '<option value="' + esc(u) + '">' + esc(t) + '</option>').join('');
+};
+let infoId = '';
+window.infobar = (o) => {
+  const bar = $('info');
+  if (o.hide) { if (!o.id || o.id === infoId) { bar.style.display = 'none'; infoId = ''; } return; }
+  infoId = o.id;
+  bar.querySelectorAll('button').forEach(b => b.remove());
+  bar.querySelector('.t').textContent = o.text;
+  for (const b of o.buttons || []) {
+    const btn = document.createElement('button'); btn.textContent = b.label;
+    btn.onclick = () => { bar.style.display = 'none'; send('infobar', {id: o.id, choice: b.cmd}); };
+    bar.appendChild(btn);
+  }
+  bar.style.display = 'flex';
 };
 window.focusAddress = () => { const a = $('addr'); a.focus(); a.select(); };
 

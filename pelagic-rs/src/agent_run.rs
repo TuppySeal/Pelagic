@@ -505,11 +505,15 @@ impl App {
                 let now = self.tabs.get(self.active).map(|t| t.id as TabId).unwrap_or(0);
                 self.agent_result(ActionResult::instant("Closed the tab.").with_tab(now));
             }
-            Step::GroupTabs { .. } | Step::GroupBySite | Step::UngroupTabs { .. } => {
-                self.agent_result(ActionResult::failed("Tab groups aren't in this version of Pelagic yet; carry on without them."));
-            }
-            Step::Watch(_) | Step::StopWatch { .. } => {
-                self.agent_result(ActionResult::failed("Background automations aren't connected in this version of Pelagic yet."));
+            Step::GroupTabs { .. } | Step::GroupBySite | Step::UngroupTabs { .. } | Step::Watch(_) | Step::StopWatch { .. } => {
+                // tab groups and watches are implemented by features (platform, automations)
+                let r = self.features_agent_step(tab, &step).unwrap_or_else(|| ActionResult::failed(
+                    if matches!(step, Step::Watch(_) | Step::StopWatch { .. }) {
+                        "Background automations aren't connected in this version of Pelagic yet."
+                    } else {
+                        "Tab groups aren't in this version of Pelagic yet; carry on without them."
+                    }));
+                self.agent_result(r);
             }
             Step::Select { .. } | Step::AskUser { .. } | Step::Done { .. } => {
                 self.agent_result(ActionResult::failed("That step can't run here."));
