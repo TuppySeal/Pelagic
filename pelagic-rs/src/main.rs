@@ -7,6 +7,7 @@
 
 mod agent_run;
 mod devtools;
+mod downloads_ui;
 mod features;
 mod intercept;
 mod pages_glue;
@@ -149,6 +150,10 @@ pub struct App {
     agent_provider: Option<(ai::Provider, String, Arc<ai::Meter>)>,
     pending_confirm: Option<(agent::TabId, agent::Step)>,
     pub features: features::Features,
+    /// Downloads shown as a bubble, a separate window or a tab (downloads_ui.rs).
+    overlay: Option<WebView>,
+    downloads_window: Option<downloads_ui::DownloadsWindow>,
+    want_downloads_window: bool,
     infobar_open: std::cell::Cell<bool>,
 }
 
@@ -385,6 +390,7 @@ impl App {
     }
 
     fn layout(&self) {
+        self.layout_overlay();
         let bar = self.bar_visible();
         let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.infobar_open.get()));
         self.layout_content();
@@ -514,10 +520,19 @@ impl App {
             "bookmark" => self.toggle_bookmark(),
             "history" => self.open("pelagic://history", true),
             "bookmarks" => self.open("pelagic://bookmarks", true),
-            "downloads" => self.open("pelagic://downloads", true),
+            "downloads" => self.show_downloads(false),
             "next_tab" => self.select((self.active + 1) % self.tabs.len().max(1)),
             "prev_tab" => self.select((self.active + self.tabs.len().max(1) - 1) % self.tabs.len().max(1)),
             "panel" => self.toggle_panel(),
+            "print" => {
+                if let Some(t) = self.current() {
+                    let _ = t.view.print();
+                }
+            }
+            "fullscreen" => {
+                let full = self.window.fullscreen().is_some();
+                self.window.set_fullscreen(if full { None } else { Some(tao::window::Fullscreen::Borderless(None)) });
+            }
             "devtools" => {
                 if let Some(t) = self.current() {
                     t.view.open_devtools();
@@ -640,6 +655,11 @@ impl App {
             "popup" => {
                 if msg["ext"].as_bool().unwrap_or(false) {
                     features::userscripts::puzzle_menu(self, |app, data| open_popup(app, data));
+                } else if msg["kind"].as_str() == Some("main") {
+                    // the ⋮ menu: the page's zoom and the profile's name
+                    let zoom = self.current().map(|t| t.zoom).unwrap_or(1.0);
+                    let profile = features::platform::current_profile_name(self);
+                    open_popup(self, json!({"zoom": zoom, "profile": profile}));
                 } else {
                     open_popup(self, Value::Null);
                 }
@@ -697,6 +717,10 @@ impl App {
             // any page may ask for a browser shortcut (it's what the user pressed there)
             let k = msg["key"].as_str().unwrap_or("").to_string();
             self.run_key(&k);
+            return;
+        }
+        if tab == downloads_ui::OVERLAY_TAB && cmd == "overlay_close" {
+            self.hide_overlay();
             return;
         }
         if !is_internal(origin) {
@@ -903,7 +927,7 @@ impl App {
                     let id = d.len() as u32 + 1;
                     d.push(DownloadItem { id, url, path: path.to_string_lossy().into(), state: "downloading".into(), started: store::now() });
                 }
-                self.open("pelagic://downloads", true);
+                self.show_downloads(true);
             }
             Ev::DownloadDone { url, path, ok } => {
                 if features::passwords::google_download_done(self, path.as_deref(), ok) {
@@ -919,6 +943,7 @@ impl App {
                     }
                 }
                 self.refresh_internal("downloads");
+                self.refresh_downloads_views();
             }
         }
     }
@@ -997,6 +1022,9 @@ fn main() -> wry::Result<()> {
         agent_provider: None,
         pending_confirm: None,
         features: Default::default(),
+        overlay: None,
+        downloads_window: None,
+        want_downloads_window: false,
         infobar_open: std::cell::Cell::new(false),
     };
     app.refresh_domains();
@@ -1020,13 +1048,22 @@ fn main() -> wry::Result<()> {
     event_loop.run(move |event, _target: &EventLoopWindowTarget<Ev>, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => app.layout(),
+            Event::WindowEvent { window_id, event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. }
+                if window_id == app.main_window_id() => app.layout(),
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.main_window_id() => {
+                app.close_side_window(window_id);
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.features_exit();
                 app.store.lock().unwrap().flush();
                 *control_flow = ControlFlow::Exit;
             }
-            Event::UserEvent(ev) => app.handle(ev),
+            Event::UserEvent(ev) => {
+                app.handle(ev);
+                if app.want_downloads_window {
+                    app.open_downloads_window(_target);
+                }
+            }
             _ => {}
         }
     });

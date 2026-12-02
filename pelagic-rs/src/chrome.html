@@ -44,6 +44,13 @@ border-radius:10px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
 .mi{display:flex;align-items:center;gap:9px;height:30px;padding:0 10px 0 8px;border-radius:7px;white-space:nowrap}
 .mi:hover{background:#2a2d35} .mi.dis{color:var(--muted)} .mi.dis:hover{background:none}
 .mi .l{flex:1;overflow:hidden;text-overflow:ellipsis}
+.mi .k{color:var(--muted);font-size:12px;margin-left:18px} .mi .ar{color:var(--muted);margin-left:10px}
+.mi .ic{width:18px;height:18px;flex:none;display:grid;place-items:center} .mi .ic svg{width:16px;height:16px}
+.zoom .ic{width:18px;height:18px;flex:none;display:grid;place-items:center} .zoom .ic svg{width:16px;height:16px}
+.zoom{display:flex;align-items:center;gap:6px;height:36px;padding:0 6px 0 8px}
+.zoom .l{flex:1;padding-left:1px} .zoom .pct{min-width:46px;text-align:center}
+.zoom button{width:30px;height:28px;border-radius:14px;font-size:16px;line-height:1} .zoom .fs{border-radius:8px;margin-left:6px}
+#pop .menu.main{min-width:330px}
 .mi .ck{width:16px;height:16px;flex:none} .mi .ck svg{width:16px;height:16px;stroke:var(--teal);stroke-width:2.2}
 .mi .sw{width:12px;height:12px;border-radius:50%;flex:none;margin:0 2px}
 .msep{height:1px;background:#2c303c;margin:5px 6px}
@@ -65,13 +72,10 @@ color:var(--fg);font:13px "Segoe UI",system-ui,sans-serif;outline:none;user-sele
   <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
   <datalist id="sugg"></datalist>
   <button id="star" class="glyph" title="Bookmark this page (Ctrl+D)">&#9734;</button>
-  <button id="ai" title="Pelagic AI (Ctrl+Shift+A)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" style="stroke-width:1.5"/><path d="M3 8.2C5.2 6 7.6 6 10 7.8C12.4 9.4 14.8 9.4 17 7.2" style="stroke-width:1.5"/><circle cx="11.4" cy="12.9" r="3.7" style="stroke:none;fill:var(--icon);opacity:.24"/><circle cx="11.4" cy="12.9" r="2" style="stroke:none;fill:var(--icon)"/><circle cx="6.4" cy="13.8" r=".9" style="stroke:none;fill:var(--icon)"/></svg></button>
-  <button id="shield" title="Ads and trackers blocked on this page (click to pause on this site)"><svg viewBox="0 0 20 20"><path d="M10 2.6L16 5V9.6C16 13.4 13.4 16.2 10 17.4C6.6 16.2 4 13.4 4 9.6V5Z"/></svg><span class="badge" id="blocked"></span></button>
-  <button id="exts" title="Extensions"><svg viewBox="0 0 20 20"><path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/></svg></button>
-  <button id="hist" title="History (Ctrl+H)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.8"/><path d="M10 6V10L12.8 11.8"/></svg></button>
-  <button id="bms" title="Bookmarks (Ctrl+Shift+O)"><svg viewBox="0 0 20 20"><path d="M5.5 3H14.5V17L10 13.4L5.5 17Z"/></svg></button>
+  <button id="ai" title="Sidebar: Pelagic AI (Ctrl+Shift+A)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" style="stroke-width:1.5"/><path d="M3 8.2C5.2 6 7.6 6 10 7.8C12.4 9.4 14.8 9.4 17 7.2" style="stroke-width:1.5"/><circle cx="11.4" cy="12.9" r="3.7" style="stroke:none;fill:var(--icon);opacity:.24"/><circle cx="11.4" cy="12.9" r="2" style="stroke:none;fill:var(--icon)"/><circle cx="6.4" cy="13.8" r=".9" style="stroke:none;fill:var(--icon)"/></svg></button>
+  <button id="exts" title="Extensions and ad blocker"><svg viewBox="0 0 20 20"><path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/></svg><span class="badge" id="blocked"></span></button>
   <button id="dls" class="glyph" title="Downloads (Ctrl+J)">&#11015;</button>
-  <button id="set" title="Settings"><svg viewBox="0 0 20 20"><path d="M15.60 10.00L18.20 10.00M13.96 13.96L15.80 15.80M10.00 15.60L10.00 18.20M6.04 13.96L4.20 15.80M4.40 10.00L1.80 10.00M6.04 6.04L4.20 4.20M10.00 4.40L10.00 1.80M13.96 6.04L15.80 4.20" style="stroke-width:2.6;stroke-linecap:butt"/><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.1"/></svg></button>
+  <button id="more" title="Customize and control Pelagic"><svg viewBox="0 0 20 20" style="stroke:none;fill:var(--icon)"><circle cx="10" cy="4.5" r="1.55"/><circle cx="10" cy="10" r="1.55"/><circle cx="10" cy="15.5" r="1.55"/></svg></button>
 </div>
 <div id="marks"></div>
 <div id="info"><span class="t"></span></div>
@@ -127,7 +131,7 @@ window.render = (s) => {
   $('star').title = s.bookmarked ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
   const n = s.blocked || 0;
   $('blocked').textContent = n > 99 ? '99+' : String(n); $('blocked').style.display = n ? 'block' : 'none';
-  $('shield').style.display = n ? '' : 'none';
+  $('exts').title = n ? 'Extensions and ad blocker: ' + n + ' blocked on this page' : 'Extensions and ad blocker';
   const m = $('marks');
   m.style.display = s.barVisible ? 'flex' : 'none';
   m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with the star show here</span>';
@@ -165,9 +169,9 @@ const ink = (hex) => {
 };
 const TICK = '<svg viewBox="0 0 20 20"><path d="M4.5 10.5L8.2 14L15.5 6.5"/></svg>';
 let pending = null, editGroupOf = null;
-function popup(x, y, build, ext) {
-  pending = {x, y, build};
-  send('popup', {ext: !!ext});
+function popup(x, y, build, ext, kind) {
+  pending = {x, y, build, kind};
+  send('popup', {ext: !!ext, kind: kind || ''});
 }
 window.popupReady = (o) => {
   if (!pending) { send('popup_close'); return; }
@@ -178,10 +182,12 @@ window.popupReady = (o) => {
     Object.assign(img.style, {left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px'});
   } else img.style.display = 'none';
   menu.innerHTML = '';
+  menu.className = 'menu' + (pending.kind ? ' ' + pending.kind : '');
   for (const it of pending.build(o.data || {})) menu.appendChild(it.el ? it.el : item(it));
   pop.style.display = 'block';
   const w = menu.offsetWidth, H = Math.max(window.innerHeight, (b.y || 0) + (b.h || 0));
-  menu.style.left = Math.max(6, Math.min(pending.x, window.innerWidth - w - 6)) + 'px';
+  const x = pending.kind === 'main' ? window.innerWidth - w - 8 : pending.x;   // the main menu hangs from the right edge
+  menu.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 6)) + 'px';
   menu.style.top = pending.y + 'px';
   menu.style.maxHeight = Math.max(120, H - pending.y - 8) + 'px';
   const f = menu.querySelector('input'); if (f) { f.focus(); f.select(); }
@@ -195,9 +201,10 @@ function item(it) {
   if (it.sep) { const d = document.createElement('div'); d.className = 'msep'; return d; }
   const d = document.createElement('div');
   d.className = 'mi' + (it.disabled ? ' dis' : '');
-  d.innerHTML = '<span class="ck">' + (it.check ? TICK : '') + '</span>' +
+  d.innerHTML = (it.icon ? '<span class="ic">' + it.icon + '</span>' : '<span class="ck">' + (it.check ? TICK : '') + '</span>') +
     (it.swatch ? '<span class="sw" style="background:' + esc(it.swatch) + '"></span>' : '') +
-    '<span class="l">' + esc(it.label) + '</span>';
+    '<span class="l">' + esc(it.label) + '</span>' + (it.key ? '<span class="k">' + esc(it.key) + '</span>' : '') +
+    (it.more ? '<span class="ar">&#8250;</span>' : '');
   d.title = it.label;
   if (!it.disabled) d.onclick = () => { closePopup(); it.act(); };
   return d;
@@ -270,6 +277,62 @@ function extMenu() {
     return tidy(items);
   }, true);
 }
+const I = (d) => '<svg viewBox="0 0 20 20">' + d + '</svg>';
+const ICON = {
+  tab: I('<rect x="3" y="4.5" width="14" height="11" rx="1.5"/><path d="M3 8H17"/>'),
+  profile: I('<circle cx="10" cy="6.5" r="3.2"/><path d="M3.5 17C3.5 13 6.5 11.5 10 11.5S16.5 13 16.5 17"/>'),
+  key: I('<circle cx="6.5" cy="10" r="3.3"/><path d="M9.8 10H17M14.5 10V12.8M16.8 10V12"/>'),
+  history: I('<circle cx="10" cy="10" r="6.8"/><path d="M10 6V10L12.8 11.8"/>'),
+  download: I('<path d="M10 3.5V13M6 9L10 13L14 9M4 16.5H16"/>'),
+  star: I('<path d="M10.00 2.80 L12.00 7.65 L17.23 8.05 L13.23 11.45 L14.47 16.55 L10.00 13.80 L5.53 16.55 L6.77 11.45 L2.77 8.05 L8.00 7.65Z"/>'),
+  groups: I('<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>'),
+  ext: I('<path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/>'),
+  auto: I('<circle cx="10" cy="10" r="2.4"/><path d="M10 3V5M10 15V17M3 10H5M15 10H17M5 5L6.4 6.4M13.6 13.6L15 15M5 15L6.4 13.6M13.6 6.4L15 5"/>'),
+  trash: I('<path d="M4 6H16M8 6V4H12V6M5.5 6L6.3 16.5H13.7L14.5 6"/>'),
+  zoom: I('<circle cx="8.6" cy="8.6" r="4.6"/><path d="M12.1 12.1L16 16M6.8 8.6H10.4M8.6 6.8V10.4"/>'),
+  print: I('<path d="M6 7V3.5H14V7M6 14H4V8.5C4 7.7 4.7 7 5.5 7H14.5C15.3 7 16 7.7 16 8.5V14H14M6 11.5H14V16.5H6Z"/>'),
+  ai: I('<path d="M10 2.5L11.6 8.4L17.5 10L11.6 11.6L10 17.5L8.4 11.6L2.5 10L8.4 8.4Z"/>'),
+  sync: I('<path d="M15.5 8A5.8 5.8 0 0 0 4.8 6.5M4.5 12A5.8 5.8 0 0 0 15.2 13.5M4.5 3.5V6.8H7.8M15.5 16.5V13.2H12.2"/>'),
+  gear: I('<circle cx="10" cy="10" r="2.4"/><path d="M10 2.8V4.6M10 15.4V17.2M2.8 10H4.6M15.4 10H17.2M4.9 4.9L6.2 6.2M13.8 13.8L15.1 15.1M4.9 15.1L6.2 13.8M13.8 6.2L15.1 4.9"/>'),
+};
+const page = (url) => () => send('open', {url, newTab: true});
+function mainMenu() {
+  popup(0, below($('more'))[1], (d) => {
+    const zoom = document.createElement('div'); zoom.className = 'zoom';
+    zoom.innerHTML = '<span class="ic">' + ICON.zoom + '</span><span class="l">Zoom</span>' +
+      '<button class="out" title="Make text smaller (Ctrl+-)">&#8722;</button><span class="pct"></span>' +
+      '<button class="in" title="Make text larger (Ctrl+=)">+</button>' +
+      '<button class="fs" title="Full screen (F11)"><svg viewBox="0 0 20 20"><path d="M3.5 7.5V3.5H7.5M12.5 3.5H16.5V7.5M16.5 12.5V16.5H12.5M7.5 16.5H3.5V12.5"/></svg></button>';
+    let z = Math.round((d.zoom || 1) * 100);
+    const show = () => zoom.querySelector('.pct').textContent = z + '%';
+    show();
+    zoom.querySelector('.out').onclick = () => { z = Math.max(30, z - 10); show(); send('key', {key: 'zoom_out'}); };
+    zoom.querySelector('.in').onclick = () => { z = Math.min(300, z + 10); show(); send('key', {key: 'zoom_in'}); };
+    zoom.querySelector('.pct').onclick = () => { z = 100; show(); send('key', {key: 'zoom_reset'}); };
+    zoom.querySelector('.fs').onclick = () => { closePopup(); send('key', {key: 'fullscreen'}); };
+    return [
+      {icon: ICON.tab, label: 'New tab', key: 'Ctrl+T', act: () => send('new_tab')},
+      {sep: 1},
+      {icon: ICON.profile, label: d.profile ? 'Profile: ' + d.profile : 'Profiles', more: 1, act: page('pelagic://profiles')},
+      {icon: ICON.key, label: 'Passwords and autofill', more: 1, act: page('pelagic://passwords')},
+      {icon: ICON.history, label: 'History', key: 'Ctrl+H', act: page('pelagic://history')},
+      {icon: ICON.download, label: 'Downloads', key: 'Ctrl+J', act: () => send('key', {key: 'downloads'})},
+      {icon: ICON.star, label: 'Bookmarks', key: 'Ctrl+Shift+O', act: page('pelagic://bookmarks')},
+      {icon: ICON.groups, label: 'Group tabs by site', act: () => send('group_by_site')},
+      {icon: ICON.ext, label: 'Extensions', more: 1, act: page('pelagic://extensions')},
+      {icon: ICON.auto, label: 'Automations', more: 1, act: page('pelagic://automations')},
+      {icon: ICON.trash, label: 'Delete browsing history…', act: page('pelagic://history')},
+      {sep: 1},
+      {el: zoom},
+      {sep: 1},
+      {icon: ICON.print, label: 'Print…', key: 'Ctrl+P', act: () => send('key', {key: 'print'})},
+      {icon: ICON.ai, label: 'Pelagic AI', key: 'Ctrl+Shift+A', act: () => send('panel')},
+      {icon: ICON.sync, label: 'Sync', more: 1, act: page('pelagic://sync')},
+      {sep: 1},
+      {icon: ICON.gear, label: 'Settings', act: page('pelagic://settings')},
+    ];
+  }, false, 'main');
+}
 $('pop').onmousedown = (e) => { if (!e.target.closest('.menu')) { e.preventDefault(); closePopup(); } };
 window.addEventListener('resize', () => {
   // the app laid the toolbar out again (e.g. the window was resized): the menu has gone
@@ -285,13 +348,10 @@ $('fwd').onclick = () => send('forward');
 $('reload').onclick = () => send('reload');
 $('home').onclick = () => send('home');
 $('star').onclick = () => send('bookmark');
-$('shield').onclick = () => send('adblock_toggle');
 $('exts').onclick = () => extMenu();
 $('ai').onclick = () => send('panel');
-$('hist').onclick = () => send('open', {url: 'pelagic://history', newTab: true});
-$('bms').onclick = () => send('open', {url: 'pelagic://bookmarks', newTab: true});
-$('dls').onclick = () => send('open', {url: 'pelagic://downloads', newTab: true});
-$('set').onclick = () => send('menu');
+$('dls').onclick = () => send('key', {key: 'downloads'});
+$('more').onclick = () => mainMenu();
 const addr = $('addr');
 addr.onfocus = () => { editing = true; setTimeout(() => addr.select(), 0); };
 addr.onblur = () => { editing = false; addr.value = state.url || ''; };
@@ -317,6 +377,8 @@ function shortcut(e) {
   if (c && k === 'd') return 'bookmark';
   if (c && k === 'h') return 'history';
   if (c && k === 'j') return 'downloads';
+  if (c && k === 'p') return 'print';
+  if (e.key === 'F11') return 'fullscreen';
   if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
   if (e.altKey && e.key === 'ArrowLeft') return 'back';
   if (e.altKey && e.key === 'ArrowRight') return 'forward';

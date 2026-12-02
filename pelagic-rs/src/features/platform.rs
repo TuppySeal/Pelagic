@@ -58,6 +58,13 @@ pub fn profile_id(root: &Path) -> String {
     }
 }
 
+/// The name of this window's profile, for the ⋮ menu ("" if profiles.json doesn't know it).
+pub fn current_profile_name(app: &App) -> String {
+    let root = app.store.lock().unwrap().root.clone();
+    let profiles = sync::profiles::Profiles::load(main_root(&root));
+    profiles.get(&profile_id(&root)).map(|p| p.name.clone()).unwrap_or_default()
+}
+
 pub fn start(app: &mut App) {
     safe::start(app);
     profiles::start(app);

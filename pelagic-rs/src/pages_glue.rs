@@ -34,6 +34,7 @@ pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>
                 url: b.url.clone(), title: b.title.clone(), folder: b.folder.clone(), icon: None }).collect();
             pages::bookmarks_page(&marks, &store.folders)
         }
+        "downloads-mini" => crate::downloads_ui::mini_page(&downloads.lock().unwrap()),
         "downloads" => pages::downloads_page(&download_rows(&downloads.lock().unwrap()), store.get_bool("download_ask", false)),
         "settings" => settings_page(&store),
         "blocked" => {
@@ -126,6 +127,7 @@ textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{
 <label>Home page <input data-k=home value="{home}" placeholder="pelagic://start"></label>
 <label><input type=checkbox data-k=bookmarks_bar {bar}> Show the bookmarks bar</label>
 <label><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
+<label>When a download starts <select data-k=downloads_ui>{dlui}</select></label>
 <h2>Privacy and safety</h2>
 <label><input type=checkbox data-k=safe_browsing {safe}> Warn me before opening dangerous or deceptive sites</label>
 <div class=muted>Checked on this computer against public phishing and malware lists; the sites you visit aren't sent anywhere.</div>
@@ -156,6 +158,9 @@ document.querySelectorAll('[data-open]').forEach(a=>a.addEventListener('click',e
 const proxy=()=>send('set',{{key:'proxy',value:{{mode:pmode.value,host:phost.value.trim(),port:pport.value.trim()}}}});
 [pmode,phost,pport].forEach(e=>e.addEventListener('change',proxy));
 </script></body></html>"#,
+        dlui = [("overlay", "Show a downloads bubble under the toolbar"), ("tab", "Open the downloads page in a new tab"),
+                ("window", "Open a small Downloads window")].iter().map(|(k, n)| format!("<option value={k} {s}>{n}</option>",
+                s = if crate::downloads_ui::mode_of(store) == *k { "selected" } else { "" })).collect::<String>(),
         home = esc(&store.get_str("home")), bar = checked("bookmarks_bar", true), ask = checked("download_ask", false),
         ad = checked("adblock", true), db = checked("domain_block", true), safe = checked("safe_browsing", true),
         blocked = esc(&lines("blocked_domains")), lists = esc(&lines("blocklist_urls")), allowed = esc(&lines("allowed_domains")),
@@ -257,7 +262,7 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
         // settings page
         "set" => {
             let key = s("key");
-            let allowed = key.starts_with("home") || matches!(key.as_str(), "search_engine" | "bookmarks_bar" | "download_ask"
+            let allowed = key.starts_with("home") || matches!(key.as_str(), "search_engine" | "bookmarks_bar" | "download_ask" | "downloads_ui"
                 | "adblock" | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls" | "proxy"
                 | "safe_browsing");
             if !allowed { return Effect::None; }
