@@ -130,6 +130,21 @@ kbd{border:1px solid rgba(127,227,218,.3);border-bottom-width:2px;border-radius:
 .copy{font-family:var(--f-body);font-size:13px;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--surface);cursor:pointer;flex:none}
 .copy:hover{background:rgba(127,227,218,.1)}
 
+.rust{background:radial-gradient(circle at 20% 0%,#6B2E0B,#1F0E06 70%);border-block:1px solid rgba(255,160,90,.22)}
+.rust .wrap{display:grid;grid-template-columns:auto minmax(0,1fr);gap:36px;align-items:center}
+.rust img{width:128px;height:128px}
+.rust h2{color:#FFE7D3}
+.rust .tag{display:inline-block;font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#1F0E06;background:#FFA45C;border-radius:999px;padding:3px 10px;margin-bottom:10px}
+.rust p{color:#F3D9C6}
+.rust ul{color:#F3D9C6;margin:12px 0 20px;padding-left:20px;line-height:1.6}
+.rust .row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.rust .btn{background:#F0782A;color:#1F0E06}
+.rust .btn:hover{background:#FFA45C}
+.rust .meta{color:#CDB7A8;font-size:14px}
+.rust .meta a{color:#FFB98A}
+.rust code{overflow-wrap:anywhere;font-size:12.5px;color:#FFD2B0}
+@media (max-width:760px){.rust .wrap{grid-template-columns:1fr}.rust img{width:96px;height:96px}}
+
 .final{text-align:center}
 .final img{width:96px;height:96px}
 .final .btn{background:var(--surface);color:var(--abyss)}
@@ -262,6 +277,30 @@ footer .wrap{padding-block:24px 32px;display:flex;justify-content:space-between;
           <div class="hash"><code>a7d6449c1663c859777e974bf42af39b5f0d3607d66c75d3a515ff3deb6ca7e7</code><button class="copy" type="button">Copy</button></div>
           <div style="margin-top:12px;font-size:15.5px"><a data-releases href="https://github.com/TuppySeal/Pelagic/releases">All releases on GitHub</a></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rust" id="rust">
+    <div class="wrap">
+      <img src="img/pelagic-rust-icon.png" alt="The Pelagic Rust Preview manta logo">
+      <div>
+        <span class="tag">Preview</span>
+        <h2>Pelagic Rust Preview 0.1.1</h2>
+        <p>Pelagic rebuilt in Rust: a small, fast app that uses the Chromium engine already built into Windows. It installs next to
+        the regular Pelagic instead of replacing it, and brings over your bookmarks, settings and saved passwords on first start.</p>
+        <ul>
+          <li>The same AI sidebar and browsing agent, plus Sign in with OpenRouter instead of pasting an API key</li>
+          <li>Ad blocker, blocked domains, passwords, extensions, dark mode, automations and folder sync</li>
+          <li>Site logos on bookmarks and shortcuts, a Chrome-style menu and an orange look</li>
+        </ul>
+        <div class="row">
+          <a class="btn big" href="https://github.com/TuppySeal/Pelagic/releases/download/rust-v0.1.1/PelagicRustPreviewSetup-0.1.1.exe"><svg><use href="#dl"/></svg>Download the preview for Windows</a>
+          <span class="meta">PelagicRustPreviewSetup-0.1.1.exe · 4.3 MB · Windows 10 &amp; 11 (64-bit) ·
+            <a href="https://github.com/TuppySeal/Pelagic/releases/tag/rust-v0.1.1">Release notes</a></span>
+        </div>
+        <p class="meta">It's a preview, so expect rough edges. Not on Linux yet. SHA-256:
+          <code>43074d64fefc4983d141a59ca3c0ec0a33c4742cd3aa8ed3840f96133e49e909</code></p>
       </div>
     </div>
   </section>
