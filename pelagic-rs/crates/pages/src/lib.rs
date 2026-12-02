@@ -175,18 +175,21 @@ pub(crate) fn safe_href(url: &str) -> Option<&str> {
 /// The Pelagic mark (from homepage.py), drawn inline.
 pub(crate) const LOGO_SVG: &str = concat!(
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="88" height="88" role="img" aria-label="Pelagic">"##,
-    r##"<defs><linearGradient id="pg-depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C25A16"/>"##,
-    r##"<stop offset="0.45" stop-color="#6B2E0B"/><stop offset="1" stop-color="#1F0E06"/></linearGradient>"##,
-    r##"<linearGradient id="pg-surface" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB074"/>"##,
-    r##"<stop offset="1" stop-color="#F0782A"/></linearGradient><radialGradient id="pg-glow" cx="0.5" cy="0.5" r="0.5">"##,
-    r##"<stop offset="0" stop-color="#C9FFF4" stop-opacity="0.9"/><stop offset="0.35" stop-color="#FF9A4D" stop-opacity="0.45"/>"##,
-    r##"<stop offset="1" stop-color="#FF9A4D" stop-opacity="0"/></radialGradient><clipPath id="pg-tile">"##,
-    r##"<rect width="64" height="64" rx="14"/></clipPath></defs><g clip-path="url(#pg-tile)">"##,
-    r##"<rect width="64" height="64" fill="url(#pg-depth)"/>"##,
-    r##"<path d="M0 0 H64 V17 C58 13 52 13 46 17.5 C40 22 33 22 27 17.5 C21 13 14 13 8 17 C5 19 2 19.5 0 19 Z" fill="url(#pg-surface)"/>"##,
-    r##"<path d="M0 24 C6 21 12 21 18 24.5 C24 28 31 28 37 24.5 C43 21 50 21 56 24.5 C59 26 62 26.5 64 26" fill="none" stroke="#FFB074" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round"/>"##,
-    r##"<circle cx="39" cy="43" r="15" fill="url(#pg-glow)"/><circle cx="39" cy="43" r="5.5" fill="#D8FFF7"/>"##,
-    r##"<circle cx="24" cy="50" r="2.2" fill="#FFC08A" fill-opacity="0.75"/><circle cx="27" cy="38" r="1.4" fill="#FFC08A" fill-opacity="0.55"/></g></svg>"##
+    r##"<defs><radialGradient id="pm-bg" cx="32" cy="24" r="40" gradientUnits="userSpaceOnUse"><stop offset="0" stop-c"##,
+    r##"olor="#C21A1E"/><stop offset=".55" stop-color="#650B12"/><stop offset="1" stop-color="#26050B"/></radialGradie"##,
+    r##"nt><radialGradient id="pm-glow" cx="32" cy="30" r="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-co"##,
+    r##"lor="#FF8A2A" stop-opacity=".45"/><stop offset="1" stop-color="#FF8A2A" stop-opacity="0"/></radialGradient><li"##,
+    r##"nearGradient id="pm-m" x1="0" y1="15" x2="0" y2="58" gradientUnits="userSpaceOnUse"><stop offset="0" stop-colo"##,
+    r##"r="#FFE38F"/><stop offset=".35" stop-color="#FF8C2B"/><stop offset="1" stop-color="#E3261F"/></linearGradient>"##,
+    r##"<clipPath id="pm-cl"><circle cx="32" cy="32" r="31"/></clipPath></defs><circle cx="32" cy="32" r="31" fill="ur"##,
+    r##"l(#pm-bg)"/><g clip-path="url(#pm-cl)"><circle cx="32" cy="30" r="22" fill="url(#pm-glow)"/><path d="M32 21 C2"##,
+    r##"8.5 21 25.5 24.5 21 26 C15.5 27.8 10.5 25 7.5 17.5 C7 22 8 25.5 9.5 27.5 C8 27.2 6.8 26.4 6 25.5 C7.5 31.5 14 "##,
+    r##"37 24 39.5 C27 41 29.5 44 32 58 C34.5 44 37 41 40 39.5 C50 37 56.5 31.5 58 25.5 C57.2 26.4 56 27.2 54.5 27.5 C"##,
+    r##"56 25.5 57 22 56.5 17.5 C53.5 25 48.5 27.8 43 26 C38.5 24.5 35.5 21 32 21 Z" fill="url(#pm-m)"/><path d="M29 2"##,
+    r##"1.8 C27.5 19.5 27.8 16.5 29.5 15 C29.3 17.5 30 19.8 31 21 Z M35 21.8 C36.5 19.5 36.2 16.5 34.5 15 C34.7 17.5 3"##,
+    r##"4 19.8 33 21 Z" fill="#FFC14D"/><path d="M32 27 C30 31 30 35 32 39 C34 35 34 31 32 27 Z" fill="#FFE6B0" opacit"##,
+    r##"y=".85"/></g>"##,
+    r##"</svg>"##
 );
 
 /// The logo as a data: URI, for `<link rel=icon>`.
