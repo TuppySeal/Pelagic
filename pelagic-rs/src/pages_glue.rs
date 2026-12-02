@@ -128,6 +128,10 @@ textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{
 <label><input type=checkbox data-k=bookmarks_bar {bar}> Show the bookmarks bar</label>
 <label><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
 <label>When a download starts <select data-k=downloads_ui>{dlui}</select></label>
+<h2 id=ai>AI</h2>
+<p><button onclick="send('openrouter_signin')">Sign in with OpenRouter…</button></p>
+<div class=muted>Log in instead of pasting an API key: one OpenRouter account gives Pelagic AI Claude, GPT, Gemini and hundreds
+of other models. API keys saved in the regular Pelagic, and keys in environment variables, work here too.</div>
 <h2>Privacy and safety</h2>
 <label><input type=checkbox data-k=safe_browsing {safe}> Warn me before opening dangerous or deceptive sites</label>
 <div class=muted>Checked on this computer against public phishing and malware lists; the sites you visit aren't sent anywhere.</div>
@@ -260,6 +264,11 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
         }
         "download_ask" => { store.set("download_ask", Value::Bool(msg["value"].as_bool().unwrap_or(false))); Effect::None }
         // settings page
+        "openrouter_signin" => {
+            drop(store);
+            app.openrouter_signin();
+            Effect::None
+        }
         "set" => {
             let key = s("key");
             let allowed = key.starts_with("home") || matches!(key.as_str(), "search_engine" | "bookmarks_bar" | "download_ask" | "downloads_ui"

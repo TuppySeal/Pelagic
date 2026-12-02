@@ -10,6 +10,7 @@ mod devtools;
 mod downloads_ui;
 mod features;
 mod intercept;
+mod oauth;
 mod pages_glue;
 mod panel;
 mod store;
@@ -252,6 +253,7 @@ impl App {
         let google_page = page_url.clone();
         let google_dir = self.store.lock().unwrap().root.clone();
         let ui = self.ui();
+        let ui_oauth = self.ui();
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
         let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.panel_open), self.infobar_open.get(), &self.window);
@@ -278,6 +280,11 @@ impl App {
                 let _ = p1.send_event(Ev::Ipc { tab: Some(id), origin: req.uri().to_string(), body: req.body().clone() });
             })
             .with_navigation_handler(move |url: String| {
+                // Sign in with OpenRouter: the callback never loads; the app takes the code from it (oauth.rs)
+                if oauth::is_callback(&url) {
+                    ui_oauth.run(move |app| app.openrouter_callback(id, url));
+                    return false;
+                }
                 if is_internal(&url) {
                     if let Some(action) = url.split("pelagic=").nth(1).filter(|a| a.starts_with("blocked-")) {
                         let action = action.split('&').next().unwrap_or("").to_string();

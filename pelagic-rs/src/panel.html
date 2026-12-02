@@ -22,6 +22,7 @@ footer{padding:8px;border-top:1px solid var(--line);display:flex;gap:6px;align-i
 </style></head><body>
 <header>
   <label class="l" for="prov">Provider</label><select id="prov"></select>
+  <span></span><a href="#" id="signin" style="color:#5FE0CF;font-size:12px;text-decoration:none" title="Log in instead of pasting an API key">No key? Sign in with OpenRouter…</a>
   <label class="l" for="model">Model</label><input id="model" spellcheck="false">
 </header>
 <div id="core">
@@ -93,6 +94,7 @@ $('coreOn').onchange = () => send('core_enabled', {value: $('coreOn').checked});
 $('coreSet').onchange = () => send('core_pick', {name: $('coreSet').value});
 $('coreEdit').onclick = () => send('core_edit');
 $('clear').onclick = () => { $('log').innerHTML = ''; send('clear'); };
+$('signin').onclick = (e) => { e.preventDefault(); send('openrouter_signin'); };
 $('stop').onclick = () => send('stop');
 let waiting = false;
 function go() {

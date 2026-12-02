@@ -115,6 +115,7 @@ impl App {
                 self.panel_init();
             }
             "core_edit" => self.open("pelagic://settings#ai", true),
+            "openrouter_signin" => self.openrouter_signin(),
             "clear" => {
                 self.panel_state.history.clear();
                 self.panel_state.generation += 1;
