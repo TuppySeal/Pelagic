@@ -446,6 +446,11 @@ impl Agent {
             Err(e) => return self.end(Status::Error, &e),
         };
         let Some((thought, mut steps)) = parse_plan(&out) else {
+            // A plain conversational answer ("hello" -> "Hi! How can I help?") before any action: that is the answer,
+            // not a broken action, so show it instead of retrying three times.
+            if self.turns.is_empty() && !out.trim().is_empty() && !out.contains('{') {
+                return self.end(Status::Done, out.trim());
+            }
             self.bad += 1;
             if self.bad >= 3 {
                 let detail = if out.trim().is_empty() { "The provider returned an empty answer." }

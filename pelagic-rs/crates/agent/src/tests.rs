@@ -69,11 +69,20 @@ fn retries_increase_budget_and_request_short_action() {
             assert!(!r.messages.last().unwrap().content.contains("one short action"));
         }
         if bad < 2 {
-            assert!(matches!(a.on_reply(r.generation, Ok("no json here".into()), &p), Next::Observe { .. }));
+            assert!(matches!(a.on_reply(r.generation, Ok(r#"{"thought": "cut off"#.into()), &p), Next::Observe { .. }));
         }
     }
     assert_eq!(budgets, vec![4096, 8192, 16384]);
     assert_eq!(Agent::budget(5), 16384);
+}
+
+#[test]
+fn plain_first_answer_is_shown_not_retried() {
+    let mut a = started(settings());
+    let p = page();
+    let r = request(&mut a, &p);
+    let Next::Finish(f) = a.on_reply(r.generation, Ok("Hi! How can I help you today?".into()), &p) else { panic!() };
+    assert_eq!((f.status, f.message.as_str()), (Status::Done, "Hi! How can I help you today?"));
 }
 
 #[test]
