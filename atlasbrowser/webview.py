@@ -79,6 +79,13 @@ class WebPage(QWebEnginePage):
             darkmode.migrate_page(self.tab, getattr(win, "store", None), getattr(ctx, "extensions", None))
 
     def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        # Sign in with OpenRouter: the callback never loads; Pelagic takes the code from it (oauth.py)
+        if is_main_frame and not self.profile().isOffTheRecord():
+            from . import oauth
+            if oauth.is_callback(url.toString()):
+                target = url.toString()
+                QTimer.singleShot(0, lambda: oauth.finish(self.tab, target))
+                return False
         # the start page's "+", "⋮" and "Customize" links (only from the start page itself)
         if is_main_frame and self.url().isLocalFile() and self.url().fileName() == "start.html":
             from .homepage import parse_action

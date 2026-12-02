@@ -15,7 +15,7 @@ A real Chromium browser (Qt WebEngine) with a built-in AI assistant and browsing
 Qt WebEngine needs some system libraries that desktop installs usually have but minimal installs may lack (without `libxcb-cursor0` you get *Could not load the Qt platform plugin "xcb"*). On Debian/Ubuntu: `sudo apt install libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2t64 libgbm1` (before Ubuntu 24.04 use `libasound2` instead of `libasound2t64`).
 
 ## AI
-Click the sparkle button (Ctrl+Shift+A). Add keys under the gear. Keys are encrypted with Windows DPAPI (on Linux, with a key in the system keyring) and also read from env vars (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, ...).
+Click the sparkle button (Ctrl+Shift+A). Add keys under the gear. No key? Settings → AI providers → **Sign in with OpenRouter…** logs you in and saves the key for you (one OpenRouter account covers Claude, GPT, Gemini and more). Claude.ai and Claude Code subscription logins only work in Anthropic's own apps, so Pelagic can't use them. Keys are encrypted with Windows DPAPI (on Linux, with a key in the system keyring) and also read from env vars (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, ...).
 
 The panel is the **agent**: describe a task or ask a question; it opens pages, clicks, types and scrolls while you watch (purple glow on the page) and answers from what it finds. Stop any time. Right-click selected text for "Ask Pelagic AI".
 
@@ -136,6 +136,8 @@ For devices with self-signed certificates (for example, `https://10.0.255.1`), P
 `python tests/instruction_sets_test.py` checks always-on instruction sets (switch, pause, edit) and the agent's tab grouping.
 
 `python tests/no_context_test.py` checks what the No context option leaves out of chat and agent requests.
+
+`python tests/oauth_test.py` checks Sign in with OpenRouter: PKCE values, the callback caught in a tab, the encrypted key, and forged or replayed sign-ins being ignored.
 
 `python tests/network_test.py` checks the proxy setting (through a local test proxy), blocked domains in pages, page parts and private windows, downloaded blocklists, the blocked page and its Unblock link.
 

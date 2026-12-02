@@ -65,6 +65,12 @@ class SettingsDialog(QDialog):
         w = QWidget()
         lay = QHBoxLayout(w)
         left = QVBoxLayout()
+        signin = QPushButton("Sign in with OpenRouter…")
+        signin.setObjectName("primary")
+        signin.setToolTip("Log in to OpenRouter instead of pasting an API key. One sign-in gives Pelagic AI access to "
+                          "Claude, GPT, Gemini and hundreds of other models, billed to your OpenRouter account.")
+        signin.clicked.connect(self._openrouter_signin)
+        left.addWidget(signin)
         self.plist = QListWidget()
         self.plist.setMaximumWidth(250)
         self.plist.currentItemChanged.connect(self._select)
@@ -124,6 +130,17 @@ class SettingsDialog(QDialog):
         rw.setLayout(right)
         lay.addWidget(rw, 1)
         return w
+
+    def _openrouter_signin(self):
+        """Opens OpenRouter's sign-in page in a tab; the tab catches the answer (oauth.py) and saves the key."""
+        if self.win is None or getattr(self.win, "private", False):
+            QMessageBox.information(self, "Sign in", "Open Settings from a normal (not private) window to sign in.")
+            return
+        from . import oauth
+        url = oauth.start()
+        self.reject()
+        self.win.open_tab(url)
+        self.win.notify("Log in to OpenRouter and choose Authorize. Pelagic saves the key it gets, encrypted.")
 
     def _reload_list(self, select: str | None = None):
         self._commit()

@@ -8,6 +8,7 @@ Linux. This page is the quick list; the [README](README.md) explains how to use 
 - **AI panel** (sparkle button, Ctrl+Shift+A): ask questions or describe a task. The agent opens pages, clicks,
   types and scrolls while you watch, then answers from what it found. Stop it any time.
 - **Ask Pelagic AI** on any selected text from the right-click menu.
+- **Sign in with OpenRouter** instead of pasting a key: one login covers Claude, GPT, Gemini and more.
 - **Bring your own key** for 25+ providers: Gemini, Anthropic, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI,
   Ollama, LM Studio and more, plus any OpenAI-, Anthropic- or Gemini-compatible endpoint. Keys are encrypted.
 - **Always-on instruction sets**: one set per activity, switched or paused from the AI panel in one click.

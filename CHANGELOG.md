@@ -20,6 +20,9 @@ Removed (features taken out), Security (anything that affects safety or privacy)
 ## [Unreleased]
 
 ### Added
+- **Sign in with OpenRouter** (Settings → AI providers): log in instead of pasting an API key. One sign-in gives
+  Pelagic AI Claude, GPT, Gemini and hundreds of other models through your OpenRouter account; the key is saved
+  encrypted like any other.
 - **Always-on instruction sets**: keep several named sets (one per activity), switch between them from the AI
   panel, and pause or resume them with the *Always-on* tick box. Your existing instructions become the first set.
 - **The agent can group tabs**: into a named, coloured group, by site, or ungroup them; it also sees which group
