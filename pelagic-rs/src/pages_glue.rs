@@ -25,6 +25,16 @@ pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>
     if let Some((bytes, mime)) = pages::asset(&name) {
         return bytes_response(bytes, mime);
     }
+    if name == "home/background" {
+        let path = store.lock().unwrap().get_str("home_bg_image");
+        return match home_photo(&path).and_then(|p| std::fs::read(&p).ok()) {
+            Some(bytes) => {
+                let mime = photo_mime(&bytes).unwrap_or("application/octet-stream");
+                Response::builder().header(wry::http::header::CONTENT_TYPE, mime).body(Cow::Owned(bytes)).unwrap()
+            }
+            None => not_found(),
+        };
+    }
     if let Some(host) = name.strip_prefix("favicon/") {
         let root = store.lock().unwrap().root.clone();
         if let Some((bytes, mime)) = crate::favicons::cached(&root, host) {
@@ -85,7 +95,50 @@ fn start_page(store: &Store) -> String {
     }
     let key = store.get_str("search_engine");
     let engine_name = SEARCH_ENGINES.iter().find(|e| e.0 == key).map(|e| e.1).unwrap_or("DuckDuckGo").to_string();
-    pages::start_page(&settings, &tiles, &pages::StartEnv { engine_name, background_url: None })
+    let background_url = (settings.home_bg == "image").then(|| home_photo(&settings.home_bg_image)).flatten()
+        .map(|p| {
+            let v = std::fs::metadata(&p).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            format!("{}home/background?v={v}", crate::store::INTERNAL_PREFIX)
+        });
+    pages::start_page(&settings, &tiles, &pages::StartEnv { engine_name, background_url })
+}
+
+/// The homepage photo, only if the setting names a `background.<ext>` file in a `homepage` folder (where Pelagic,
+/// Rust or Python, keeps its copy) that exists.
+fn home_photo(path: &str) -> Option<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    let name = p.file_name()?.to_str()?.to_ascii_lowercase();
+    let in_homepage = p.parent()?.file_name()?.to_str()?.eq_ignore_ascii_case("homepage");
+    (in_homepage && name.starts_with("background.") && p.is_file()).then_some(p)
+}
+
+fn photo_mime(b: &[u8]) -> Option<&'static str> {
+    Some(if b.starts_with(b"\x89PNG") { "image/png" } else if b.starts_with(&[0xFF, 0xD8]) { "image/jpeg" }
+         else if b.starts_with(b"GIF8") { "image/gif" } else if b.starts_with(b"BM") { "image/bmp" }
+         else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" { "image/webp" } else { return None })
+}
+
+/// "Choose photo…": `data` is the picked file as a data: URL. Saved as <profile>/homepage/background.<ext>.
+fn save_home_photo(store: &mut Store, data: &str) -> bool {
+    use base64::Engine;
+    let Some(b64) = data.split_once(";base64,").map(|(_, b)| b) else { return false };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else { return false };
+    let Some(mime) = photo_mime(&bytes).filter(|_| bytes.len() <= 15 * 1024 * 1024) else { return false };
+    let ext = mime.trim_start_matches("image/").replace("jpeg", "jpg");
+    let dir = store.root.join("homepage");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    for old in ["png", "jpg", "gif", "bmp", "webp"] {
+        let _ = std::fs::remove_file(dir.join(format!("background.{old}")));
+    }
+    let path = dir.join(format!("background.{ext}"));
+    if std::fs::write(&path, &bytes).is_err() {
+        return false;
+    }
+    store.set("home_bg_image", serde_json::json!(path.to_string_lossy()));
+    true
 }
 
 fn history_rows(store: &Store) -> Vec<pages::HistoryEntry> {
@@ -216,9 +269,17 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
             store.set("home_shortcuts", Value::Array(list));
             Effect::Refresh("start")
         }
+        "home_set_image" => {
+            save_home_photo(&mut store, msg["data"].as_str().unwrap_or(""));
+            Effect::None
+        }
         "home_save" => {
             if let Value::Object(map) = &msg["settings"] {
                 for (k, v) in map {
+                    // the photo's path is set by home_set_image; the page only shows its file name
+                    if k == "home_bg_image" && v.as_str().is_some_and(|s| !s.is_empty()) {
+                        continue;
+                    }
                     if k.starts_with("home_") {
                         store.settings.insert(k.clone(), v.clone());
                     }

@@ -485,7 +485,13 @@ $('#c-bg').addEventListener('change',function(){{draft.home_bg=this.value;sync()
 $('#c-color').addEventListener('input',function(){{draft.home_bg_color=this.value;preview();}});
 $('#c-dim').addEventListener('input',function(){{draft.home_bg_dim=+this.value;sync();preview();}});
 $('#c-blur').addEventListener('input',function(){{draft.home_bg_blur=+this.value;sync();preview();}});
-$('#c-photo').addEventListener('click',function(){{pelagicIpc({{cmd:'home_pick_image'}});}});
+$('#c-photo').addEventListener('click',function(){{var f=document.createElement('input');f.type='file';
+ f.accept='image/png,image/jpeg,image/gif,image/webp,image/bmp';
+ f.addEventListener('change',function(){{var file=f.files&&f.files[0];if(!file)return;
+  if(file.size>15*1024*1024){{$('#c-photo-name').textContent='That photo is over 15 MB. Pick a smaller one.';return;}}
+  var r=new FileReader();r.onload=function(){{pelagicIpc({{cmd:'home_set_image',name:file.name,data:String(r.result)}});
+   window.pelagicUpdate({{home_bg_image:file.name,bg_url:String(r.result)}});}};r.readAsDataURL(file);}});
+ f.click();}});
 $('#c-add').addEventListener('click',function(){{editItem(-1);}});
 $('#c-cancel').addEventListener('click',closeDrawer);
 $('#c-all').addEventListener('click',function(ev){{ev.preventDefault();pelagicIpc({{cmd:'open_settings',section:'homepage'}});}});
