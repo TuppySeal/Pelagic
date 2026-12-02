@@ -202,17 +202,17 @@ pub fn mini_page(items: &[crate::DownloadItem]) -> String {
 html,body{{margin:0;height:100%;background:#1d2029;color:#e6e8ee;font:13px/1.35 "Segoe UI",system-ui,sans-serif;overflow:hidden}}
 body{{border:1px solid #2f3547;border-radius:10px;box-sizing:border-box;display:flex;flex-direction:column}}
 header{{display:flex;align-items:center;padding:10px 12px 6px;font-weight:600;font-size:14px}}
-header span{{flex:1}} a{{color:#5FE0CF;text-decoration:none;font-weight:400;cursor:pointer}} a:hover{{text-decoration:underline}}
+header span{{flex:1}} a{{color:#FFA45C;text-decoration:none;font-weight:400;cursor:pointer}} a:hover{{text-decoration:underline}}
 #list{{flex:1;overflow:auto;padding:0 6px 8px}}
 .row{{display:flex;gap:10px;align-items:center;padding:7px 6px;border-radius:8px}} .row:hover{{background:#252935}}
 .icon{{width:28px;height:28px;border-radius:8px;background:#14161c;display:grid;place-items:center;color:#c9cfdb;flex:none}}
 .txt{{flex:1;min-width:0}} .n{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.s{{font-size:12px;color:#8b91a3}} .s.bad{{color:#e0605a}} .s.run{{color:#5FE0CF}}
+.s{{font-size:12px;color:#8b91a3}} .s.bad{{color:#e0605a}} .s.run{{color:#FFA45C}}
 .b{{display:flex;gap:4px;flex:none}}
 button{{background:#232734;border:1px solid #2f3547;color:#e6e8ee;border-radius:7px;padding:3px 8px;font:12px "Segoe UI",sans-serif}}
 button:hover{{background:#2a2d35;border-color:#3a3e4a}}
 .empty{{color:#8b91a3;padding:24px;text-align:center}}
-.spin{{width:12px;height:12px;border:2px solid #2FB3B4;border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite}}
+.spin{{width:12px;height:12px;border:2px solid #F0782A;border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite}}
 @keyframes s{{to{{transform:rotate(360deg)}}}}
 </style></head><body><header><span>Recent downloads</span><a id=all>Show all downloads</a></header><div id=list>{body}</div>
 <script>

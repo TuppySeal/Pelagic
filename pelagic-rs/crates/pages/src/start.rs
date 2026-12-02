@@ -77,7 +77,7 @@ impl Default for HomeSettings {
             home_shortcuts: Vec::new(),
             home_shortcuts_mode: "mine".into(),
             home_bg: "ocean".into(),
-            home_bg_color: "#0b1f33".into(),
+            home_bg_color: "#2A1408".into(),
             home_bg_image: String::new(),
             home_bg_dim: 25,
             home_bg_blur: 0,
@@ -253,18 +253,17 @@ fn parse_color(c: &str) -> (String, f64) {
 }
 
 fn tile(i: usize, s: &Shortcut, editable: bool) -> String {
+    let base = if !s.title.is_empty() {
+        s.title.clone()
+    } else {
+        let h = host_of(&s.url);
+        if h.is_empty() { "?".into() } else { h }
+    };
+    let letter: String = base.chars().next().unwrap_or('?').to_uppercase().collect();
+    // the site's logo, with its first letter as the fallback when there's no logo (the page script swaps it in)
     let icon = match &s.icon {
-        Some(src) => format!("<img src=\"{}\" alt=\"\">", escape(src)),
-        None => {
-            let base = if !s.title.is_empty() {
-                s.title.clone()
-            } else {
-                let h = host_of(&s.url);
-                if h.is_empty() { "?".into() } else { h }
-            };
-            let letter: String = base.chars().next().unwrap_or('?').to_uppercase().collect();
-            format!("<span class=\"letter\">{}</span>", escape(&letter))
-        }
+        Some(src) => format!("<img src=\"{}\" alt=\"\" data-l=\"{}\">", escape(src), escape(&letter)),
+        None => format!("<span class=\"letter\">{}</span>", escape(&letter)),
     };
     let link = match safe_href(&s.url) {
         Some(u) => format!("href=\"{}\"", escape(u)),
@@ -304,13 +303,13 @@ pub fn start_page(settings: &HomeSettings, tiles: &[Shortcut], env: &StartEnv) -
     } else if kind == "color" {
         format!("background:{color}")
     } else {
-        "background:radial-gradient(circle at 50% 25%,#0B4A6B,#04162B 65%)".into()
+        "background:radial-gradient(circle at 50% 25%,#6B2E0B,#1F0E06 65%)".into()
     };
     let is_image = image_url.is_some();
     let dim = if is_image { o.home_bg_dim.clamp(0, 90) as f64 / 100.0 } else { 0.0 };
     let blur = if is_image { o.home_bg_blur.clamp(0, 40) } else { 0 };
     let light = kind == "color" && lightness > 0.62;
-    let (ink, soft) = if light { ("#10202b", "#3d5560") } else { ("#E3F6F4", "#a9c4ca") };
+    let (ink, soft) = if light { ("#23140c", "#3d5560") } else { ("#FBEDE3", "#CDB7A8") };
     let engine = escape(&env.engine_name);
 
     let mut parts = String::new();
@@ -348,7 +347,7 @@ pub fn start_page(settings: &HomeSettings, tiles: &[Shortcut], env: &StartEnv) -
 <style>
 html,body{{margin:0;min-height:100vh}}
 body{{display:flex;flex-direction:column;align-items:center;justify-content:center;color:{ink};
-font-family:Segoe UI,sans-serif;background:#04162B}}
+font-family:Segoe UI,sans-serif;background:#1F0E06}}
 .bg{{position:fixed;inset:-{blur2}px;{bg};filter:blur({blur}px);z-index:-2}}
 .dim{{position:fixed;inset:0;background:rgba(0,0,0,{dim});z-index:-1}}
 .mark{{margin-bottom:14px;filter:drop-shadow(0 14px 26px rgba(0,0,0,.35));transition:transform .15s}}.mark svg{{width:88px;height:88px}}
@@ -357,15 +356,15 @@ p{{color:{soft};margin:0 0 26px}}
 .clock{{font-size:64px;font-weight:300;letter-spacing:-1px;text-shadow:0 2px 14px rgba(0,0,0,.3)}}
 .date{{color:{soft};margin:0 0 26px}}
 form{{width:min(620px,86vw)}}form input{{width:100%;box-sizing:border-box;padding:15px 20px;border-radius:30px;
-border:1px solid rgba(127,227,218,.25);background:rgba(10,34,54,.82);color:#fff;font-size:17px;outline:none;
-backdrop-filter:blur(8px)}}form input:focus{{border-color:#5FE0CF;box-shadow:0 0 0 3px #5FE0CF44}}
+border:1px solid rgba(255,160,90,.25);background:rgba(40,20,10,.82);color:#fff;font-size:17px;outline:none;
+backdrop-filter:blur(8px)}}form input:focus{{border-color:#FFA45C;box-shadow:0 0 0 3px #FFA45C44}}
 .tiles{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:30px;max-width:720px}}
 .tile{{position:relative;width:104px;border-radius:12px}}.tile:hover{{background:rgba(255,255,255,.08)}}
 .go{{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px 10px;color:inherit;
 text-decoration:none}}
-.ic{{width:48px;height:48px;border-radius:50%;background:rgba(10,34,54,.85);display:flex;align-items:center;
-justify-content:center;border:1px solid rgba(127,227,218,.18)}}.ic img{{width:24px;height:24px}}
-.letter{{font-weight:700;font-size:20px;color:#7FE3DA}}.add{{font-size:26px;color:#7FE3DA;font-weight:300}}
+.ic{{width:48px;height:48px;border-radius:50%;background:rgba(40,20,10,.85);display:flex;align-items:center;
+justify-content:center;border:1px solid rgba(255,160,90,.18)}}.ic img{{width:24px;height:24px}}
+.letter{{font-weight:700;font-size:20px;color:#FFB074}}.add{{font-size:26px;color:#FFB074;font-weight:300}}
 .name{{font-size:12.5px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 text-shadow:0 1px 6px rgba(0,0,0,.35)}}
 .more{{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;display:none;align-items:center;
@@ -373,27 +372,27 @@ justify-content:center;color:{ink};text-decoration:none;font-weight:700}}
 .tile:hover .more{{display:flex}}.more:hover{{background:rgba(255,255,255,.15)}}
 small{{margin-top:30px;color:{soft};opacity:.8}}
 .customize{{position:fixed;right:18px;bottom:16px;padding:8px 14px;border-radius:18px;color:{ink};
-background:rgba(10,34,54,.6);text-decoration:none;font-size:13px;border:1px solid rgba(127,227,218,.2)}}
-.customize:hover{{border-color:#5FE0CF}}
+background:rgba(40,20,10,.6);text-decoration:none;font-size:13px;border:1px solid rgba(255,160,90,.2)}}
+.customize:hover{{border-color:#FFA45C}}
 .drawer{{position:fixed;top:0;right:0;bottom:0;width:min(360px,92vw);box-sizing:border-box;overflow:auto;z-index:20;
-background:rgba(8,28,46,.96);color:#E3F6F4;border-left:1px solid rgba(127,227,218,.2);padding:18px 20px 24px;
+background:rgba(34,16,7,.96);color:#FBEDE3;border-left:1px solid rgba(255,160,90,.2);padding:18px 20px 24px;
 font-size:13.5px;box-shadow:-20px 0 50px rgba(0,0,0,.35);backdrop-filter:blur(10px)}}
 .drawer[hidden]{{display:none}}.drawer h2{{margin:0 0 6px;font-size:19px;font-weight:600}}
-.drawer h4{{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#7FE3DA;font-weight:600}}
-.drawer .note{{color:#a9c4ca;margin:0;font-size:12.5px}}
-.drawer select{{width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(127,227,218,.25);background:#04162B;color:#fff;font:inherit}}
-.drawer .line{{display:flex;align-items:center;gap:10px;margin:9px 0}}.drawer .line>span:first-child{{width:96px;color:#a9c4ca}}
-.drawer input[type=range]{{flex:1;accent-color:#2FB3B4}}.drawer output{{width:44px;text-align:right;color:#a9c4ca}}
-.drawer input[type=color]{{width:44px;height:28px;border:1px solid rgba(127,227,218,.25);border-radius:6px;background:none;padding:1px}}
-.drawer .check{{display:flex;gap:8px;align-items:center;margin:6px 0}}.drawer input[type=checkbox]{{accent-color:#2FB3B4}}
+.drawer h4{{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#FFB074;font-weight:600}}
+.drawer .note{{color:#CDB7A8;margin:0;font-size:12.5px}}
+.drawer select{{width:100%;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,160,90,.25);background:#1F0E06;color:#fff;font:inherit}}
+.drawer .line{{display:flex;align-items:center;gap:10px;margin:9px 0}}.drawer .line>span:first-child{{width:96px;color:#CDB7A8}}
+.drawer input[type=range]{{flex:1;accent-color:#F0782A}}.drawer output{{width:44px;text-align:right;color:#CDB7A8}}
+.drawer input[type=color]{{width:44px;height:28px;border:1px solid rgba(255,160,90,.25);border-radius:6px;background:none;padding:1px}}
+.drawer .check{{display:flex;gap:8px;align-items:center;margin:6px 0}}.drawer input[type=checkbox]{{accent-color:#F0782A}}
 .drawer .off{{opacity:.45;pointer-events:none}}
-#c-list{{list-style:none;margin:8px 0;padding:0;max-height:200px;overflow:auto;border:1px solid rgba(127,227,218,.15);border-radius:8px}}
-#c-list li{{display:flex;align-items:center;gap:4px;padding:5px 6px 5px 10px;border-bottom:1px solid rgba(127,227,218,.08)}}
+#c-list{{list-style:none;margin:8px 0;padding:0;max-height:200px;overflow:auto;border:1px solid rgba(255,160,90,.15);border-radius:8px}}
+#c-list li{{display:flex;align-items:center;gap:4px;padding:5px 6px 5px 10px;border-bottom:1px solid rgba(255,160,90,.08)}}
 #c-list li:last-child{{border-bottom:0}}#c-list .lt{{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}}
-#c-list .lu{{color:#a9c4ca;font-size:11.5px}}#c-list button{{background:none;border:0;color:#a9c4ca;cursor:pointer;padding:2px 5px;border-radius:5px}}
-#c-list button:hover{{background:rgba(255,255,255,.12);color:#fff}}#c-list .none{{color:#a9c4ca;padding:8px 10px}}
+#c-list .lu{{color:#CDB7A8;font-size:11.5px}}#c-list button{{background:none;border:0;color:#CDB7A8;cursor:pointer;padding:2px 5px;border-radius:5px}}
+#c-list button:hover{{background:rgba(255,255,255,.12);color:#fff}}#c-list .none{{color:#CDB7A8;padding:8px 10px}}
 .drawer .foot{{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}}
-.drawer a.all{{color:#7FE3DA;font-size:12.5px;margin-left:auto;align-self:center}}
+.drawer a.all{{color:#FFB074;font-size:12.5px;margin-left:auto;align-self:center}}
 {modal_css}
 </style></head><body>
 <div class="bg" id="bg"></div><div class="dim" id="dim"></div>
@@ -406,7 +405,7 @@ font-size:13.5px;box-shadow:-20px 0 50px rgba(0,0,0,.35);backdrop-filter:blur(10
 <select id="c-mode"><option value="mine">My shortcuts</option><option value="most_visited">Most visited sites</option></select>
 <div id="c-mine"><ul id="c-list"></ul><button class="btn" id="c-add">Add…</button></div>
 <h4>Background</h4>
-<select id="c-bg"><option value="ocean">Pelagic ocean</option><option value="color">Solid color</option><option value="image">My photo</option></select>
+<select id="c-bg"><option value="ocean">Rust ember</option><option value="color">Solid color</option><option value="image">My photo</option></select>
 <div class="line" id="c-color-row"><span>Color</span><input type="color" id="c-color"></div>
 <div class="line" id="c-photo-row"><span>Photo</span><button class="btn" id="c-photo">Choose photo…</button></div>
 <div class="note" id="c-photo-name"></div>
@@ -420,6 +419,10 @@ font-size:13.5px;box-shadow:-20px 0 50px rgba(0,0,0,.35);backdrop-filter:blur(10
 <script nonce="{n}">{common}
 var D={data};
 var S=D.settings;
+// a shortcut whose site has no logo (or it hasn't been fetched yet) shows its first letter instead
+document.querySelectorAll('.ic img[data-l]').forEach(function(i){{function swap(){{var s=document.createElement('span');
+ s.className='letter';s.textContent=i.getAttribute('data-l');i.replaceWith(s);}}
+ if(i.complete&&!i.naturalWidth)swap();else i.addEventListener('error',swap);}});
 var SHOW=[['home_show_logo','Logo and name'],['home_show_tagline','Tagline'],['home_show_search','Search box'],
  ['home_show_shortcuts','Shortcuts'],['home_show_clock','Clock and date'],['home_show_footer','"Searching with …" line']];
 /* search */
@@ -446,12 +449,12 @@ var draft=null,bgUrl=D.bg_url,bgEl=$('#bg'),dimEl=$('#dim'),origBg=bgEl.getAttri
 function fname(p){{return (p||'').split(/[\\/]/).pop();}}
 function preview(){{var k=draft.home_bg,img=k==='image'&&bgUrl,b=img?Math.max(0,Math.min(40,draft.home_bg_blur|0)):0;
  bgEl.style.background=img?"#000 url('"+String(bgUrl).replace(/['\\()\s]/g,function(c){{return '\\'+c.charCodeAt(0).toString(16)+' ';}})+"') center/cover no-repeat"
-  :k==='color'?draft.home_bg_color:'radial-gradient(circle at 50% 25%,#0B4A6B,#04162B 65%)';
+  :k==='color'?draft.home_bg_color:'radial-gradient(circle at 50% 25%,#6B2E0B,#1F0E06 65%)';
  bgEl.style.filter='blur('+b+'px)';bgEl.style.inset=(-2*b)+'px';
  dimEl.style.background='rgba(0,0,0,'+(img?Math.max(0,Math.min(90,draft.home_bg_dim|0))/100:0)+')';}}
 function fillDrawer(){{$('#c-mode').value=draft.home_shortcuts_mode==='most_visited'?'most_visited':'mine';
  $('#c-bg').value=['ocean','color','image'].indexOf(draft.home_bg)>=0?draft.home_bg:'ocean';
- $('#c-color').value=/^#[0-9a-f]{{6}}$/i.test(draft.home_bg_color)?draft.home_bg_color:'#0b1f33';
+ $('#c-color').value=/^#[0-9a-f]{{6}}$/i.test(draft.home_bg_color)?draft.home_bg_color:'#2A1408';
  $('#c-dim').value=draft.home_bg_dim;$('#c-blur').value=draft.home_bg_blur;
  var show=$('#c-show');show.textContent='';SHOW.forEach(function(p){{var l=el('label','check'),c=el('input');c.type='checkbox';
   c.checked=!!draft[p[0]];c.addEventListener('change',function(){{draft[p[0]]=c.checked;}});l.appendChild(c);l.appendChild(el('span',null,p[1]));show.appendChild(l);}});
@@ -516,7 +519,7 @@ mod tests {
     fn defaults_match_python() {
         let d: HomeSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(d, HomeSettings::default());
-        assert_eq!(d.home_bg_color, "#0b1f33");
+        assert_eq!(d.home_bg_color, "#2A1408");
         assert_eq!(d.home_bg_dim, 25);
         assert!(!d.home_show_clock && d.home_show_footer);
     }
@@ -601,7 +604,7 @@ mod tests {
         let mut s = HomeSettings { home_bg: "color".into(), home_bg_color: "#FFF".into(), ..Default::default() };
         let html = start_page(&s, &[], &env());
         assert!(html.contains("background:#ffffff"));
-        assert!(html.contains("color:#10202b")); // light background, dark ink
+        assert!(html.contains("color:#23140c")); // light background, dark ink
         s.home_bg = "image".into();
         s.home_bg_dim = 200;
         s.home_bg_blur = 10;
@@ -656,7 +659,7 @@ mod tests {
         assert_eq!(normalize_url(""), "");
         assert_eq!(host_of("https://www.github.com/x"), "github.com");
         assert_eq!(host_of("not a url"), "not a url");
-        assert_eq!(parse_color("#0B1F33"), ("#0b1f33".into(), (0x33 as f64 + 0x0b as f64) / 2.0 / 255.0));
+        assert_eq!(parse_color("#2A1408"), ("#2a1408".into(), (0x2a as f64 + 0x08 as f64) / 2.0 / 255.0));
         assert_eq!(parse_color("nonsense").0, "#000000");
     }
 }

@@ -14,7 +14,7 @@ pub fn js(v: &serde_json::Value) -> String {
 pub fn page(title: &str, body: &str, script: &str) -> String {
     format!(r#"<!doctype html><html><head><meta charset=utf-8><title>{title}</title><style>
 body{{margin:0;background:#0f1720;color:#e8eef4;font:14px/1.5 'Segoe UI',system-ui,sans-serif}}
-main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#9ccaf5}}
+main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#FFB98A}}
 input,select,button{{background:#0b131b;color:#e8eef4;border:1px solid #2b3b4c;border-radius:6px;padding:5px 9px;font:inherit}}
 button{{cursor:pointer}} button:hover{{border-color:#4a6782}} button.primary{{background:#1d5f8f;border-color:#1d5f8f}}
 button:disabled{{opacity:.5;cursor:default}}

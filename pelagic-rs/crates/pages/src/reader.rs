@@ -84,7 +84,7 @@ impl From<RawPrefs> for ReaderPrefs {
 /// (background, text, link) of each theme.
 const THEMES: [(&str, &str, &str, &str); 3] = [
     ("dark", "#16181d", "#e6e8ee", "#8fd8cf"),
-    ("light", "#ffffff", "#1d1f24", "#1B8C9A"),
+    ("light", "#ffffff", "#1d1f24", "#C25A16"),
     ("sepia", "#f4ecd8", "#3b3024", "#8a5a2b"),
 ];
 

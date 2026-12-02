@@ -92,19 +92,19 @@ pub fn human_time(s: f64) -> String {
 }
 
 const CSS: &str = r#"
-.dl{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid rgba(127,227,218,.08)}
+.dl{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid rgba(255,160,90,.08)}
 .dl:last-child{border-bottom:0}
-.fic{width:36px;height:42px;flex:none;border-radius:4px 10px 4px 4px;background:rgba(4,22,43,.9);border:1px solid rgba(127,227,218,.25);
-display:flex;align-items:flex-end;justify-content:center;padding-bottom:5px;box-sizing:border-box;font-size:9.5px;font-weight:700;color:#7FE3DA;
+.fic{width:36px;height:42px;flex:none;border-radius:4px 10px 4px 4px;background:rgba(26,12,5,.9);border:1px solid rgba(255,160,90,.25);
+display:flex;align-items:flex-end;justify-content:center;padding-bottom:5px;box-sizing:border-box;font-size:9.5px;font-weight:700;color:#FFB074;
 letter-spacing:.3px;overflow:hidden}
 .dl .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dl .name.gone{text-decoration:line-through;color:#8b93a7}
-.dl .st{color:#a9c4ca;font-size:12.5px;margin-top:2px}.dl .src{color:#a9c4ca;font-size:12px;text-decoration:none}.dl .src:hover{text-decoration:underline}
-.prog{height:6px;border-radius:3px;background:rgba(127,227,218,.12);margin-top:7px;overflow:hidden}
-.prog i{display:block;height:100%;background:linear-gradient(90deg,#2FB3B4,#7FE3DA);border-radius:3px;transition:width .4s}
+.dl .st{color:#CDB7A8;font-size:12.5px;margin-top:2px}.dl .src{color:#CDB7A8;font-size:12px;text-decoration:none}.dl .src:hover{text-decoration:underline}
+.prog{height:6px;border-radius:3px;background:rgba(255,160,90,.12);margin-top:7px;overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,#F0782A,#FFB074);border-radius:3px;transition:width .4s}
 .prog.ind i{width:30%!important;animation:ind 1.2s infinite linear}@keyframes ind{from{margin-left:-30%}to{margin-left:100%}}
 .acts{display:flex;gap:6px;flex:none;align-items:center}
-.foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.foot label{display:flex;gap:8px;align-items:center;flex:1;color:#a9c4ca}
+.foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.foot label{display:flex;gap:8px;align-items:center;flex:1;color:#CDB7A8}
 "#;
 
 /// The downloads page: `downloads` newest first; `ask` is the "Ask where to save each file" setting.

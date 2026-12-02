@@ -8,6 +8,7 @@
 mod agent_run;
 mod devtools;
 mod downloads_ui;
+mod favicons;
 mod features;
 mod intercept;
 mod oauth;
@@ -480,7 +481,8 @@ impl App {
             "blocked": cur.map(|t| t.blocked).unwrap_or(0),
             "barVisible": store.get_bool("bookmarks_bar", true),
             "bookmarks": store.bookmarks.iter().filter(|b| b.folder.is_none()).take(40)
-                .map(|b| json!({"url": b.url, "title": b.title})).collect::<Vec<_>>(),
+                .map(|b| json!({"url": b.url, "title": b.title, "icon": favicons::data_uri(&store.root, &b.url)}))
+                .collect::<Vec<_>>(),
         });
         let title = cur.map(|t| if t.title.is_empty() { "Pelagic".to_string() } else { format!("{} - Pelagic", t.title) });
         drop(store);
@@ -825,6 +827,43 @@ impl App {
         Ui(self.proxy.clone())
     }
 
+    /// A page finished loading: if its site has no cached logo yet, ask the page which icon it uses and fetch it.
+    fn learn_favicon(&self, tab: u32, url: &str) {
+        let Some(host) = favicons::host_of(url) else { return };
+        let root = self.store.lock().unwrap().root.clone();
+        if favicons::cached(&root, &host).is_some() {
+            return;
+        }
+        let Some(view) = self.tab_webview(tab) else { return };
+        let ui = self.ui();
+        let raw_host = intercept::host_of(url);
+        let _ = view.evaluate_script_with_callback(favicons::PAGE_ICONS_JS, move |raw| {
+            let hints: Vec<String> = serde_json::from_str::<String>(&raw).ok()
+                .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            let ui2 = ui.clone();
+            favicons::fetch(root.clone(), raw_host.clone(), hints, move || ui2.run(|app| app.render()));
+        });
+    }
+
+    /// At start: fetch logos for bookmarked sites and homepage shortcuts that don't have one yet.
+    fn prefetch_favicons(&self) {
+        let store = self.store.lock().unwrap();
+        let root = store.root.clone();
+        let mut urls: Vec<String> = store.bookmarks.iter().map(|b| b.url.clone()).collect();
+        urls.extend(store.get("home_shortcuts").as_array().into_iter().flatten()
+            .filter_map(|s| s["url"].as_str().map(String::from)));
+        drop(store);
+        let mut seen = std::collections::HashSet::new();
+        for u in urls {
+            let Some(h) = favicons::host_of(&u) else { continue };
+            if !seen.insert(h.clone()) || favicons::cached(&root, &h).is_some() || favicons::known_missing(&root, &h) {
+                continue;
+            }
+            let ui = self.ui();
+            favicons::fetch(root.clone(), intercept::host_of(&u), vec![], move || ui.run(|app| app.render()));
+        }
+    }
+
     pub fn push_to_tab(&self, tab: u32, js: &str) {
         if let Some(i) = self.index_of(tab) {
             let _ = self.tabs[i].view.evaluate_script(js);
@@ -873,6 +912,9 @@ impl App {
                         self.store.lock().unwrap().add_history(&url, &title);
                     }
                     self.features_page_load(tab, &url, !started);
+                    if !started {
+                        self.learn_favicon(tab, &url);
+                    }
                     self.render();
                 }
             }
@@ -1045,6 +1087,7 @@ fn main() -> wry::Result<()> {
         }
     }
     app.features_start();
+    app.prefetch_favicons();
     let ticker = app.proxy.clone();
     std::thread::spawn(move || {
         while ticker.send_event(Ev::Tick).is_ok() {

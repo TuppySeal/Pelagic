@@ -141,7 +141,7 @@ mod tests {
         let other = main.join("profiles").join("ab12");
         assert_eq!(main_root(&other), main);
         assert_eq!(profile_id(&other), "ab12");
-        assert!(valid_color("#2fb3b4") && !valid_color("red") && !valid_color("#12345g"));
+        assert!(valid_color("#F0782A") && !valid_color("red") && !valid_color("#12345g"));
     }
 
     #[test]

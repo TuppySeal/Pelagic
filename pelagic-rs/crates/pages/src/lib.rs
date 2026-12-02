@@ -175,18 +175,18 @@ pub(crate) fn safe_href(url: &str) -> Option<&str> {
 /// The Pelagic mark (from homepage.py), drawn inline.
 pub(crate) const LOGO_SVG: &str = concat!(
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="88" height="88" role="img" aria-label="Pelagic">"##,
-    r##"<defs><linearGradient id="pg-depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1B8C9A"/>"##,
-    r##"<stop offset="0.45" stop-color="#0B4A6B"/><stop offset="1" stop-color="#04162B"/></linearGradient>"##,
-    r##"<linearGradient id="pg-surface" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7FE3DA"/>"##,
-    r##"<stop offset="1" stop-color="#2FB3B4"/></linearGradient><radialGradient id="pg-glow" cx="0.5" cy="0.5" r="0.5">"##,
-    r##"<stop offset="0" stop-color="#C9FFF4" stop-opacity="0.9"/><stop offset="0.35" stop-color="#5FF0D6" stop-opacity="0.45"/>"##,
-    r##"<stop offset="1" stop-color="#5FF0D6" stop-opacity="0"/></radialGradient><clipPath id="pg-tile">"##,
+    r##"<defs><linearGradient id="pg-depth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C25A16"/>"##,
+    r##"<stop offset="0.45" stop-color="#6B2E0B"/><stop offset="1" stop-color="#1F0E06"/></linearGradient>"##,
+    r##"<linearGradient id="pg-surface" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB074"/>"##,
+    r##"<stop offset="1" stop-color="#F0782A"/></linearGradient><radialGradient id="pg-glow" cx="0.5" cy="0.5" r="0.5">"##,
+    r##"<stop offset="0" stop-color="#C9FFF4" stop-opacity="0.9"/><stop offset="0.35" stop-color="#FF9A4D" stop-opacity="0.45"/>"##,
+    r##"<stop offset="1" stop-color="#FF9A4D" stop-opacity="0"/></radialGradient><clipPath id="pg-tile">"##,
     r##"<rect width="64" height="64" rx="14"/></clipPath></defs><g clip-path="url(#pg-tile)">"##,
     r##"<rect width="64" height="64" fill="url(#pg-depth)"/>"##,
     r##"<path d="M0 0 H64 V17 C58 13 52 13 46 17.5 C40 22 33 22 27 17.5 C21 13 14 13 8 17 C5 19 2 19.5 0 19 Z" fill="url(#pg-surface)"/>"##,
-    r##"<path d="M0 24 C6 21 12 21 18 24.5 C24 28 31 28 37 24.5 C43 21 50 21 56 24.5 C59 26 62 26.5 64 26" fill="none" stroke="#7FE3DA" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round"/>"##,
+    r##"<path d="M0 24 C6 21 12 21 18 24.5 C24 28 31 28 37 24.5 C43 21 50 21 56 24.5 C59 26 62 26.5 64 26" fill="none" stroke="#FFB074" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round"/>"##,
     r##"<circle cx="39" cy="43" r="15" fill="url(#pg-glow)"/><circle cx="39" cy="43" r="5.5" fill="#D8FFF7"/>"##,
-    r##"<circle cx="24" cy="50" r="2.2" fill="#8FF3E2" fill-opacity="0.75"/><circle cx="27" cy="38" r="1.4" fill="#8FF3E2" fill-opacity="0.55"/></g></svg>"##
+    r##"<circle cx="24" cy="50" r="2.2" fill="#FFC08A" fill-opacity="0.75"/><circle cx="27" cy="38" r="1.4" fill="#FFC08A" fill-opacity="0.55"/></g></svg>"##
 );
 
 /// The logo as a data: URI, for `<link rel=icon>`.
@@ -236,17 +236,17 @@ function modal(o,cb){var back=el('div','modal-back'),box=el('div','modal');box.s
 
 /// CSS for the dialogs made by `modal()`, in the start page's colours.
 pub(crate) const MODAL_CSS: &str = r#"
-.modal-back{position:fixed;inset:0;background:rgba(2,10,20,.55);display:flex;align-items:center;justify-content:center;z-index:50}
-.modal{width:min(420px,90vw);background:#0b2236;color:#E3F6F4;border:1px solid rgba(127,227,218,.25);border-radius:14px;
+.modal-back{position:fixed;inset:0;background:rgba(12,6,2,.55);display:flex;align-items:center;justify-content:center;z-index:50}
+.modal{width:min(420px,90vw);background:#0b2236;color:#FBEDE3;border:1px solid rgba(255,160,90,.25);border-radius:14px;
 padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.5);font:14px "Segoe UI",sans-serif}
-.modal h2{margin:0 0 12px;font-size:17px;font-weight:600}.modal-text{color:#a9c4ca;margin:0 0 12px}
-.modal label{display:block;margin:0 0 10px}.modal label span{display:block;font-size:12px;color:#a9c4ca;margin-bottom:4px}
-.modal input,.modal select{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid rgba(127,227,218,.25);
-background:rgba(4,22,43,.9);color:#fff;font:inherit;outline:none}.modal input:focus,.modal select:focus{border-color:#5FE0CF}
+.modal h2{margin:0 0 12px;font-size:17px;font-weight:600}.modal-text{color:#CDB7A8;margin:0 0 12px}
+.modal label{display:block;margin:0 0 10px}.modal label span{display:block;font-size:12px;color:#CDB7A8;margin-bottom:4px}
+.modal input,.modal select{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,160,90,.25);
+background:rgba(26,12,5,.9);color:#fff;font:inherit;outline:none}.modal input:focus,.modal select:focus{border-color:#FFA45C}
 .modal-row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
-.modal button,.btn{padding:7px 14px;border-radius:8px;border:1px solid rgba(127,227,218,.25);background:rgba(10,34,54,.85);
-color:#E3F6F4;font:13px "Segoe UI",sans-serif;cursor:pointer}.modal button:hover,.btn:hover{border-color:#5FE0CF}
-.modal button.primary,.btn.primary{background:#1B8C9A;border-color:#2FB3B4;color:#fff}
+.modal button,.btn{padding:7px 14px;border-radius:8px;border:1px solid rgba(255,160,90,.25);background:rgba(40,20,10,.85);
+color:#FBEDE3;font:13px "Segoe UI",sans-serif;cursor:pointer}.modal button:hover,.btn:hover{border-color:#FFA45C}
+.modal button.primary,.btn.primary{background:#C25A16;border-color:#F0782A;color:#fff}
 .modal button.danger,.btn.danger{color:#ffb4a9;border-color:rgba(255,140,120,.35)}
 "#;
 
@@ -280,35 +280,35 @@ pub(crate) fn library_shell(which: Library, title: &str, extra_css: &str, body: 
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>{icon}
 <style>
 html,body{{margin:0;min-height:100vh}}
-body{{color:#E3F6F4;font:14px "Segoe UI",sans-serif;background:#04162B}}
-.bg{{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#0B4A6B,#04162B 65%);z-index:-1}}
+body{{color:#FBEDE3;font:14px "Segoe UI",sans-serif;background:#1F0E06}}
+.bg{{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#6B2E0B,#1F0E06 65%);z-index:-1}}
 header{{display:flex;align-items:center;gap:14px;max-width:900px;margin:0 auto;padding:26px 22px 8px}}
 header .mk svg{{width:40px;height:40px;filter:drop-shadow(0 8px 16px rgba(0,0,0,.35))}}
 header h1{{font-size:28px;font-weight:600;margin:0;letter-spacing:-.3px;flex:1;text-shadow:0 2px 12px rgba(0,0,0,.25)}}
-nav{{display:flex;gap:4px;background:rgba(10,34,54,.6);border:1px solid rgba(127,227,218,.18);border-radius:20px;padding:3px}}
-nav a{{color:#a9c4ca;text-decoration:none;padding:6px 14px;border-radius:16px;font-size:13px}}
-nav a:hover{{color:#E3F6F4}}nav a.on{{background:rgba(127,227,218,.16);color:#E3F6F4}}
+nav{{display:flex;gap:4px;background:rgba(40,20,10,.6);border:1px solid rgba(255,160,90,.18);border-radius:20px;padding:3px}}
+nav a{{color:#CDB7A8;text-decoration:none;padding:6px 14px;border-radius:16px;font-size:13px}}
+nav a:hover{{color:#FBEDE3}}nav a.on{{background:rgba(255,160,90,.16);color:#FBEDE3}}
 main{{max-width:900px;margin:0 auto;padding:8px 22px 60px}}
 .toolbar{{display:flex;gap:8px;align-items:center;margin:10px 0 16px;flex-wrap:wrap}}
-.search{{flex:1;min-width:220px;box-sizing:border-box;padding:11px 18px;border-radius:24px;border:1px solid rgba(127,227,218,.25);
-background:rgba(10,34,54,.82);color:#fff;font-size:15px;outline:none}}
-.search:focus{{border-color:#5FE0CF;box-shadow:0 0 0 3px #5FE0CF44}}
-.btn:disabled{{opacity:.45;cursor:default;border-color:rgba(127,227,218,.25)}}
-.card{{background:rgba(10,34,54,.72);border:1px solid rgba(127,227,218,.14);border-radius:12px;overflow:hidden;margin-bottom:14px}}
-.card h3{{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#7FE3DA;border-bottom:1px solid rgba(127,227,218,.12);
+.search{{flex:1;min-width:220px;box-sizing:border-box;padding:11px 18px;border-radius:24px;border:1px solid rgba(255,160,90,.25);
+background:rgba(40,20,10,.82);color:#fff;font-size:15px;outline:none}}
+.search:focus{{border-color:#FFA45C;box-shadow:0 0 0 3px #FFA45C44}}
+.btn:disabled{{opacity:.45;cursor:default;border-color:rgba(255,160,90,.25)}}
+.card{{background:rgba(40,20,10,.72);border:1px solid rgba(255,160,90,.14);border-radius:12px;overflow:hidden;margin-bottom:14px}}
+.card h3{{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#FFB074;border-bottom:1px solid rgba(255,160,90,.12);
 display:flex;align-items:center;gap:8px}}
-.row{{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(127,227,218,.07)}}
+.row{{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(255,160,90,.07)}}
 .row:last-child{{border-bottom:0}}.row:hover{{background:rgba(255,255,255,.05)}}
-.ic{{width:28px;height:28px;flex:none;border-radius:50%;background:rgba(4,22,43,.9);display:flex;align-items:center;justify-content:center;
-border:1px solid rgba(127,227,218,.18);font-weight:700;font-size:13px;color:#7FE3DA}}.ic img{{width:16px;height:16px}}
-.txt{{flex:1;min-width:0}}.t{{color:#E3F6F4;text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.ic{{width:28px;height:28px;flex:none;border-radius:50%;background:rgba(26,12,5,.9);display:flex;align-items:center;justify-content:center;
+border:1px solid rgba(255,160,90,.18);font-weight:700;font-size:13px;color:#FFB074}}.ic img{{width:16px;height:16px}}
+.txt{{flex:1;min-width:0}}.t{{color:#FBEDE3;text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 a.t:hover{{text-decoration:underline}}
-.u{{color:#a9c4ca;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.muted{{color:#a9c4ca}}.time{{color:#a9c4ca;font-size:12px;width:70px;flex:none}}
-.x{{background:none;border:0;color:#a9c4ca;font-size:15px;cursor:pointer;width:28px;height:28px;border-radius:50%;flex:none}}
+.u{{color:#CDB7A8;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.muted{{color:#CDB7A8}}.time{{color:#CDB7A8;font-size:12px;width:70px;flex:none}}
+.x{{background:none;border:0;color:#CDB7A8;font-size:15px;cursor:pointer;width:28px;height:28px;border-radius:50%;flex:none}}
 .x:hover{{background:rgba(255,255,255,.12);color:#fff}}
-.empty{{text-align:center;color:#a9c4ca;padding:60px 0}}
-input[type=checkbox]{{accent-color:#2FB3B4}}
+.empty{{text-align:center;color:#CDB7A8;padding:60px 0}}
+input[type=checkbox]{{accent-color:#F0782A}}
 {modal_css}{extra_css}
 </style></head><body><div class="bg"></div>
 <header><span class="mk">{logo}</span><h1>{title}</h1><nav>{nav}</nav></header>
@@ -316,8 +316,9 @@ input[type=checkbox]{{accent-color:#2FB3B4}}
 <script nonce="{n}">{common}
 document.querySelectorAll('[data-nav]').forEach(function(a){{a.addEventListener('click',function(ev){{ev.preventDefault();
  if(!a.classList.contains('on'))pelagicIpc({{cmd:'open',url:a.getAttribute('data-nav'),new_tab:false}});}});}});
-function icon(item){{var s=el('span','ic');if(item.icon){{var i=el('img');i.src=item.icon;i.alt='';s.appendChild(i);}}
- else s.textContent=((item.title||hostOf(item.url)||'?').charAt(0)||'?').toUpperCase();return s;}}
+function icon(item){{var s=el('span','ic'),L=((item.title||hostOf(item.url)||'?').charAt(0)||'?').toUpperCase();
+ if(item.icon){{var i=el('img');i.alt='';i.addEventListener('error',function(){{i.remove();s.textContent=L;}});i.src=item.icon;s.appendChild(i);}}
+ else s.textContent=L;return s;}}
 {script}</script></body></html>"#,
         csp = csp(&n),
         title = escape(title),

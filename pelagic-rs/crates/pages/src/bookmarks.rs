@@ -42,15 +42,15 @@ pub struct Bookmark {
 
 const CSS: &str = r#"
 .card h3 .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card h3 .fi{width:16px;height:12px;border-radius:2px 3px 3px 3px;background:#7FE3DA;opacity:.8;position:relative;flex:none}
-.card h3 .fi:before{content:"";position:absolute;left:0;top:-3px;width:7px;height:4px;background:#7FE3DA;border-radius:2px 2px 0 0}
+.card h3 .fi{width:16px;height:12px;border-radius:2px 3px 3px 3px;background:#FFB074;opacity:.8;position:relative;flex:none}
+.card h3 .fi:before{content:"";position:absolute;left:0;top:-3px;width:7px;height:4px;background:#FFB074;border-radius:2px 2px 0 0}
 .card h3 .bar{width:14px;text-align:center;flex:none}
-.card h3 .cnt{color:#a9c4ca;font-weight:400}
-.hb{background:none;border:1px solid transparent;color:#a9c4ca;font:12px "Segoe UI",sans-serif;padding:3px 8px;border-radius:6px;cursor:pointer}
-.hb:hover{border-color:rgba(127,227,218,.3);color:#fff}
-.card.drop{border-color:#5FE0CF;box-shadow:0 0 0 2px #5FE0CF55}
+.card h3 .cnt{color:#CDB7A8;font-weight:400}
+.hb{background:none;border:1px solid transparent;color:#CDB7A8;font:12px "Segoe UI",sans-serif;padding:3px 8px;border-radius:6px;cursor:pointer}
+.hb:hover{border-color:rgba(255,160,90,.3);color:#fff}
+.card.drop{border-color:#FFA45C;box-shadow:0 0 0 2px #FFA45C55}
 .row[draggable=true]{cursor:grab}
-.none{color:#a9c4ca;padding:10px 14px;font-size:13px}
+.none{color:#CDB7A8;padding:10px 14px;font-size:13px}
 "#;
 
 /// The bookmark manager. `folders` is the store's folder list in order (`bookmark_folders.json`); folders only

@@ -2,8 +2,8 @@
 <html><head><meta charset="utf-8"><title>Pelagic</title>
 <style>
 /* Colours, sizes and line icons match the Python Pelagic (window.py STYLE and icons.py) */
-:root{--bg:#14161c;--tabrow:#0c0e12;--tab:#14161c;--fg:#e6e8ee;--icon:#c9cfdb;--muted:#8b91a3;--accent:#2FB3B4;
---teal:#5FE0CF;--field:#1d2029;--btn:#1e2129;--btn-line:#2c303c;--btn-hover:#2a2d35;--btn-hover-line:#3a3e4a}
+:root{--bg:#14161c;--tabrow:#0c0e12;--tab:#14161c;--fg:#e6e8ee;--icon:#c9cfdb;--muted:#8b91a3;--accent:#F0782A;
+--teal:#FFA45C;--field:#1d2029;--btn:#1e2129;--btn-line:#2c303c;--btn-hover:#2a2d35;--btn-hover-line:#3a3e4a}
 *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
 font:13px/1.2 "Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
 #tabs{display:flex;align-items:flex-end;height:36px;padding:0 6px;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--tabrow)}
@@ -30,7 +30,7 @@ padding:0 14px;font:14px "Segoe UI",system-ui,sans-serif;outline:none;user-selec
 #addr:focus{border-color:var(--accent)}
 button.glyph{font-size:17px;color:var(--icon)} #star.on{color:#f5c84c}
 .badge{position:absolute;right:-2px;bottom:-2px;min-width:14px;height:13px;padding:0 3px;border-radius:7px;
-background:#1B8C9A;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Segoe UI",sans-serif;text-align:center;display:none}
+background:#C25A16;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Segoe UI",sans-serif;text-align:center;display:none}
 #info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d2029;border-top:1px solid #2b3040}
 #info .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #info button{width:auto;padding:0 12px;height:26px;font-size:13px;border-radius:8px}
@@ -61,7 +61,8 @@ color:var(--fg);font:13px "Segoe UI",system-ui,sans-serif;outline:none;user-sele
 .dots span.on{box-shadow:0 0 0 2px #1d2029,0 0 0 4px var(--fg)}
 #marks{display:flex;align-items:center;gap:4px;height:28px;padding:0 8px 2px;background:var(--bg);overflow:hidden}
 #marks a{color:var(--fg);text-decoration:none;padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
-#marks a:hover{background:var(--btn-hover)} #marks .empty{color:var(--muted);padding:0 6px}
+#marks a:hover{background:var(--btn-hover)}
+#marks a{display:flex;align-items:center;gap:6px} #marks a img{width:16px;height:16px;flex:none;border-radius:3px} #marks .empty{color:var(--muted);padding:0 6px}
 </style></head><body>
 <div id="tabs"><div id="new" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
 <div id="bar">
@@ -137,7 +138,9 @@ window.render = (s) => {
   m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with the star show here</span>';
   for (const b of s.bookmarks || []) {
     const a = document.createElement('a');
-    a.href = '#'; a.textContent = b.title || b.url; a.title = b.url;
+    a.href = '#'; a.title = b.url;
+    if (b.icon) { const i = document.createElement('img'); i.src = b.icon; i.alt = ''; a.appendChild(i); }
+    a.appendChild(document.createTextNode(b.title || b.url));
     a.onclick = (e) => { e.preventDefault(); send('open', {url: b.url, newTab: e.ctrlKey}); };
     a.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); send('open', {url: b.url, newTab: true}); } };
     m.appendChild(a);

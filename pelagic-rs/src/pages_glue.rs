@@ -25,13 +25,26 @@ pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>
     if let Some((bytes, mime)) = pages::asset(&name) {
         return bytes_response(bytes, mime);
     }
+    if let Some(host) = name.strip_prefix("favicon/") {
+        let root = store.lock().unwrap().root.clone();
+        if let Some((bytes, mime)) = crate::favicons::cached(&root, host) {
+            return Response::builder().header(wry::http::header::CONTENT_TYPE, mime)
+                .header(wry::http::header::CACHE_CONTROL, "max-age=3600")
+                .body(Cow::Owned(bytes)).unwrap();
+        }
+        if !crate::favicons::known_missing(&root, host) {
+            crate::favicons::fetch(root, host.to_string(), vec![], || {});
+        }
+        return not_found();
+    }
     let store = store.lock().unwrap();
     let html = match name.as_str() {
         "start" | "newtab" => start_page(&store),
         "history" => pages::history_page(&history_rows(&store)),
         "bookmarks" => {
             let marks: Vec<pages::Bookmark> = store.bookmarks.iter().map(|b| pages::Bookmark {
-                url: b.url.clone(), title: b.title.clone(), folder: b.folder.clone(), icon: None }).collect();
+                url: b.url.clone(), title: b.title.clone(), folder: b.folder.clone(),
+                icon: crate::favicons::url_for(&b.url) }).collect();
             pages::bookmarks_page(&marks, &store.folders)
         }
         "downloads-mini" => crate::downloads_ui::mini_page(&downloads.lock().unwrap()),
@@ -62,11 +75,14 @@ fn home_settings(store: &Store) -> pages::HomeSettings {
 
 fn start_page(store: &Store) -> String {
     let settings = home_settings(store);
-    let tiles = if settings.home_shortcuts_mode == "most_visited" {
+    let mut tiles = if settings.home_shortcuts_mode == "most_visited" {
         pages::most_visited(&history_rows(store), 8)
     } else {
         settings.home_shortcuts.clone()
     };
+    for t in &mut tiles {
+        t.icon = crate::favicons::url_for(&t.url);
+    }
     let key = store.get_str("search_engine");
     let engine_name = SEARCH_ENGINES.iter().find(|e| e.0 == key).map(|e| e.1).unwrap_or("DuckDuckGo").to_string();
     pages::start_page(&settings, &tiles, &pages::StartEnv { engine_name, background_url: None })
@@ -74,7 +90,8 @@ fn start_page(store: &Store) -> String {
 
 fn history_rows(store: &Store) -> Vec<pages::HistoryEntry> {
     store.history.iter().map(|e| pages::HistoryEntry {
-        url: e.url.clone(), title: e.title.clone(), visits: e.visits as i64, last: e.last, icon: None }).collect()
+        url: e.url.clone(), title: e.title.clone(), visits: e.visits as i64, last: e.last,
+        icon: crate::favicons::url_for(&e.url) }).collect()
 }
 
 fn download_rows(d: &[DownloadItem]) -> Vec<pages::Download> {
@@ -118,9 +135,9 @@ fn settings_page(store: &Store) -> String {
         .iter().map(|(k, n)| format!("<option value={k} {s}>{n}</option>", s = if mode == *k { "selected" } else { "" })).collect();
     format!(r#"<!doctype html><html><head><meta charset=utf-8><title>Settings</title><style>
 body{{margin:0;background:#0f1720;color:#e8eef4;font:14px/1.5 'Segoe UI',system-ui,sans-serif}}
-main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#9ccaf5}}
+main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#FFB98A}}
 input,select,textarea{{background:#0b131b;color:#e8eef4;border:1px solid #2b3b4c;border-radius:6px;padding:5px 8px;font:inherit}}
-textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{{display:block;margin:6px 0}} .lnk{{color:#9ccaf5;cursor:pointer}}
+textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{{display:block;margin:6px 0}} .lnk{{color:#FFB98A;cursor:pointer}}
 </style></head><body><main><h1>Settings</h1>
 <h2>General</h2>
 <label>Search engine <select data-k=search_engine>{opts}</select></label>

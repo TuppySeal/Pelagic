@@ -3,37 +3,37 @@
 <link rel="icon" href="http://pelagic.localhost/pelagic.svg">
 <style>
 html,body{margin:0;min-height:100vh}
-body{color:#E3F6F4;font:14px "Segoe UI",sans-serif;background:#04162B}
-.bg{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#0B4A6B,#04162B 65%);z-index:-1}
+body{color:#FBEDE3;font:14px "Segoe UI",sans-serif;background:#1F0E06}
+.bg{position:fixed;inset:0;background:radial-gradient(circle at 50% 0%,#6B2E0B,#1F0E06 65%);z-index:-1}
 header{display:flex;align-items:center;gap:14px;max-width:900px;margin:0 auto;padding:26px 22px 8px}
 header h1{font-size:28px;font-weight:600;margin:0;letter-spacing:-.3px;flex:1;text-shadow:0 2px 12px rgba(0,0,0,.25)}
 main{max-width:900px;margin:0 auto;padding:8px 22px 60px}
 .toolbar{display:flex;gap:8px;align-items:center;margin:10px 0 16px;flex-wrap:wrap}
-.btn{background:rgba(10,34,54,.82);color:#E3F6F4;border:1px solid rgba(127,227,218,.25);border-radius:18px;padding:6px 14px;
+.btn{background:rgba(40,20,10,.82);color:#FBEDE3;border:1px solid rgba(255,160,90,.25);border-radius:18px;padding:6px 14px;
 font:inherit;font-size:13px;cursor:pointer}
-.btn:hover{border-color:#5FE0CF}.btn.primary{background:#1f8f84;border-color:#2FB3B4}
-.btn:disabled{opacity:.45;cursor:default;border-color:rgba(127,227,218,.25)}
-.card{background:rgba(10,34,54,.72);border:1px solid rgba(127,227,218,.14);border-radius:12px;overflow:hidden;margin-bottom:14px}
-.card h3{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#7FE3DA;border-bottom:1px solid rgba(127,227,218,.12);
+.btn:hover{border-color:#FFA45C}.btn.primary{background:#1f8f84;border-color:#F0782A}
+.btn:disabled{opacity:.45;cursor:default;border-color:rgba(255,160,90,.25)}
+.card{background:rgba(40,20,10,.72);border:1px solid rgba(255,160,90,.14);border-radius:12px;overflow:hidden;margin-bottom:14px}
+.card h3{margin:0;padding:10px 14px;font-size:13px;font-weight:600;color:#FFB074;border-bottom:1px solid rgba(255,160,90,.12);
 display:flex;align-items:center;gap:8px}
 .card h3 .grow{flex:1}
-.row{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(127,227,218,.07)}
+.row{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid rgba(255,160,90,.07)}
 .row:last-child{border-bottom:0}.row:hover{background:rgba(255,255,255,.05)}
 .ic{width:34px;height:34px;flex:none;border-radius:10px;background:#1f8f84;display:flex;align-items:center;justify-content:center;
 font-size:18px;color:#fff}
-.txt{flex:1;min-width:0}.t{color:#E3F6F4;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t .v{color:#a9c4ca;font-size:12px;margin-left:6px}
-.u{color:#a9c4ca;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.muted{color:#a9c4ca}.lead{margin:4px 0 14px;color:#a9c4ca}
-.empty{text-align:center;color:#a9c4ca;padding:30px 0}
-input[type=checkbox]{accent-color:#2FB3B4;width:16px;height:16px}
+.txt{flex:1;min-width:0}.t{color:#FBEDE3;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .v{color:#CDB7A8;font-size:12px;margin-left:6px}
+.u{color:#CDB7A8;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:#CDB7A8}.lead{margin:4px 0 14px;color:#CDB7A8}
+.empty{text-align:center;color:#CDB7A8;padding:30px 0}
+input[type=checkbox]{accent-color:#F0782A;width:16px;height:16px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:5}
 .modal.on{display:flex}
-.dlg{background:#0b2236;border:1px solid rgba(127,227,218,.25);border-radius:14px;padding:18px 20px;width:min(720px,92vw);
+.dlg{background:#0b2236;border:1px solid rgba(255,160,90,.25);border-radius:14px;padding:18px 20px;width:min(720px,92vw);
 max-height:90vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .dlg h2{margin:0;font-size:17px;font-weight:600}
 .dlg label{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:10px}
-.dlg input,.dlg select,.dlg textarea{background:#04162B;color:#E3F6F4;border:1px solid rgba(127,227,218,.25);border-radius:8px;
+.dlg input,.dlg select,.dlg textarea{background:#1F0E06;color:#FBEDE3;border:1px solid rgba(255,160,90,.25);border-radius:8px;
 padding:7px 10px;font:inherit}
 .dlg textarea{min-height:280px;font:13px Consolas,monospace;resize:vertical}
 .dlg .acts{display:flex;justify-content:flex-end;gap:8px}
