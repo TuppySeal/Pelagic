@@ -68,6 +68,8 @@ On an x86_64 Linux machine (build on the oldest distribution you want to support
 sh packaging/build_linux.sh
 ```
 
+Without a Linux machine, the *Linux release* GitHub Actions workflow (`.github/workflows/linux-release.yml`) runs this script on Ubuntu 24.04 and attaches the tarball to an existing release: `gh workflow run linux-release.yml -f tag=vX.Y.Z`.
+
 It makes a packaging virtual environment (`packaging/.venv-linux`), installs the requirements, PyInstaller and yt-dlp, builds dist/Pelagic with `packaging/pelagic.spec`, and packs `dist/Pelagic-<version>-linux-x86_64.tar.gz` with `packaging/linux/install.sh` and `pelagic.desktop`. FFmpeg is not bundled on Linux; Pelagic uses the system's `ffmpeg`. The release tarball is built on Ubuntu 24.04 (glibc 2.39) and needs a distribution at least that new; older distributions should build from source with this script. The build machine needs the same system libraries as running from source (above).
 
 Linux-specific behaviour: data is in `$XDG_DATA_HOME/AtlasBrowser` (normally `~/.local/share/AtlasBrowser`; an existing `~/AtlasBrowser` is still used). Secrets use `atlasbrowser/secretbox.py`: a random key in the system keyring through the `keyring` package, or with `PELAGIC_PASSWORD_STORE=basic` a mode-600 key file. Tests set `PELAGIC_PASSWORD_STORE=basic` so they never touch your keyring; `python tests/secretbox_test.py` checks this on any system.
