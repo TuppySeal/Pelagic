@@ -315,6 +315,13 @@ class SettingsDialog(QDialog):
         self.home.setPlaceholderText("atlas:start or https://…")
         f.addRow("Search engine", self.engine)
         f.addRow("Home page", self.home)
+        from .downloads import UI_CHOICES, ui_mode
+        self.downloads_ui = QComboBox()
+        for k, label in UI_CHOICES:
+            self.downloads_ui.addItem(label, k)
+        self.downloads_ui.setCurrentIndex(max(self.downloads_ui.findData(ui_mode(self.store)), 0))
+        self.downloads_ui.setToolTip("How Downloads opens (the toolbar button, Ctrl+J, and when a download starts)")
+        f.addRow("Show downloads", self.downloads_ui)
         self.autocomplete = QCheckBox("Autocomplete searches and URLs")
         self.autocomplete.setChecked(bool(self.store.get("autocomplete")))
         self.autocomplete.setToolTip("Suggests sites from your history and bookmarks as you type in the address bar, "
@@ -552,6 +559,7 @@ class SettingsDialog(QDialog):
         self.store.set("autofill", self.offer_autofill.isChecked())
         self.store.set("safe_browsing", self.safe_browsing.isChecked())
         self.store.set("search_engine", self.engine.currentData())
+        self.store.set("downloads_ui", self.downloads_ui.currentData())
         self.store.set("autocomplete", self.autocomplete.isChecked())
         self.store.set("tab_sleep", self.tab_sleep.isChecked())
         self.store.set("tab_sleep_minutes", self.sleep_minutes.value())

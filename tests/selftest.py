@@ -296,7 +296,7 @@ def main():
     from PySide6.QtWidgets import QPushButton
     check("the panel is always the agent, with no mode picker", panel.mode == "agent" and not panel.mode_btns
           and not any(b.text() in ("Chat", "Compare", "Local") for b in panel.findChildren(QPushButton)))
-    check("the bottom button is Clear history", panel.clear_btn.text() == "Clear history")
+    check("the top bar has a New chat button", panel.clear_btn is panel.new_btn and "New chat" in panel.new_btn.toolTip())
     panel.provider_box.setCurrentIndex(panel.provider_box.findData("openai"))
 
     # chat with page context

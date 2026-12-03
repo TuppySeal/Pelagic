@@ -42,6 +42,15 @@ class ReplyTests(unittest.TestCase):
         self.assertIn('empty answer', events[-1])
         self.assertEqual(events.count('observe'), 2)
 
+    def test_plain_first_answer_is_shown_not_retried(self):
+        ended = []
+        state = SimpleNamespace(_token=1, running=True, bad=0, turns=[],
+            log=SimpleNamespace(emit=lambda text: None), _observe=lambda: ended.append('observe'),
+            _end=lambda status, text: ended.append((status, text)))
+        agent.Agent._thought(state, 1, 'Hi! How can I help you today?')
+        self.assertEqual(ended, [('done', 'Hi! How can I help you today?')])
+        self.assertEqual(state.bad, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

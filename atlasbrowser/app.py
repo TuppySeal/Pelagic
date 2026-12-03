@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from PySide6.QtGui import QIcon
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
@@ -40,6 +40,8 @@ class Browser:
         self.main_window: MainWindow | None = None
         self.crashed = store.get("running") is True   # never got to close last time: tabs come from the autosave
         store.set("running", True)
+        from . import favicons   # a site logo arrived: show it on the bookmarks bar and the start pages
+        favicons.notifier().saved.connect(self._favicons_arrived)
         self.downloads = DownloadsPage(store, current_tab=lambda: self.window().current_tab() if self.windows else None)
         self.watches = Watches(self)
         self.passwords = PasswordManager(PasswordStore(store.root), store)
@@ -147,9 +149,61 @@ class Browser:
                 except Exception:
                     pass
 
-    def show_downloads(self):
-        self.downloads.show()
-        self.downloads.raise_()
+    def _favicons_arrived(self):
+        from . import homepage
+        for w in list(self.windows):
+            w.bm.rebuild()
+            homepage.refresh_open_pages(w)
+
+    def show_downloads(self, win=None, started: bool = False):
+        """Downloads as Settings → General says: an overlay under the toolbar button (default), a tab, or the
+        small window. `started`: a download just began (the overlay and tab open; a running list just updates)."""
+        from . import downloads as dl
+        mode = dl.ui_mode(self.store)
+        win = win if win is not None else (QApplication.activeWindow() if QApplication.activeWindow() in self.windows
+                                           else (self.window() if self.windows else None))
+        if mode == "window" or win is None:
+            self.downloads.show()
+            self.downloads.raise_()
+        elif mode == "tab":
+            self.open_downloads_tab(win)
+        else:
+            if win.isMinimized() or not win.isVisible():
+                return
+            old = getattr(win, "_dl_bubble", None)
+            if old is not None:
+                try:
+                    old.close()
+                except RuntimeError:   # already gone
+                    pass
+            win._dl_bubble = dl.DownloadsBubble(self.downloads, win, popup=not started)
+            win._dl_bubble.popup_under(win.dls_btn)
+
+    def downloads_page_url(self) -> QUrl:
+        from . import downloads as dl
+        path = self.store.root / "downloads.html"
+        path.write_text(dl.page_html(self.downloads), encoding="utf-8")
+        return QUrl.fromLocalFile(str(path))
+
+    def open_downloads_tab(self, win):
+        from . import downloads as dl
+        url = self.downloads_page_url()
+        for i, t in enumerate(win.tab_list()):
+            if dl.is_page(t.url()):
+                win.tabs.setCurrentIndex(win.tabs.indexOf(t))
+                t.load(url)
+                return
+        win.open_tab(url.toString())
+
+    def refresh_downloads_tabs(self):
+        """Rewrites downloads.html and reloads open Downloads tabs (a download started, finished or was removed)."""
+        from . import downloads as dl
+        url = None
+        for w in self.windows:
+            for t in w.tab_list():
+                if dl.is_page(t.url()):
+                    url = url or self.downloads_page_url()
+                    t.load(url)
 
     def on_download(self, req):
         if self.passwords.intercept_download(req):
@@ -170,7 +224,7 @@ class Browser:
         req.accept()
         page = req.page()
         self.downloads.track(req, private=bool(page and page.profile().isOffTheRecord()))
-        self.show_downloads()
+        self.show_downloads(started=True)
 
     def open_urls(self, urls: list[str]):
         win = self.main_window or next((w for w in self.windows if not w.private), None)

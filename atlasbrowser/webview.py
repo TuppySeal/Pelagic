@@ -93,6 +93,23 @@ class WebPage(QWebEnginePage):
             if act:
                 QTimer.singleShot(0, lambda: self.tab.home_action.emit(*act))
                 return False
+        # the Downloads tab's buttons (only from downloads.html itself)
+        if is_main_frame and self.url().isLocalFile() and self.url().fileName() == "downloads.html":
+            from . import downloads as dl
+            act = dl.parse_action(url)
+            if act:
+                def run(a=act):
+                    ctx = getattr(self.tab.window(), "ctx", None)
+                    if ctx is not None:
+                        dl.tab_action(ctx.downloads, *a)
+                        ctx.refresh_downloads_tabs()
+                QTimer.singleShot(0, run)
+                return False
+            if dl.is_page(url) and nav_type == QWebEnginePage.NavigationType.NavigationTypeReload:
+                ctx = getattr(self.tab.window(), "ctx", None)   # the page's 1 s refresh: write the newest list first
+                if ctx is not None:
+                    path = ctx.store.root / "downloads.html"
+                    path.write_text(dl.page_html(ctx.downloads), encoding="utf-8")
         # reader mode's toolbar links (only from a reader page)
         if is_main_frame and self.url().isLocalFile() and self.url().fileName().startswith("reader-"):
             from .tools import parse_reader_action

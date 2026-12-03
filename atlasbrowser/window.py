@@ -12,7 +12,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHBoxLayout, QLabel, QLayout, QLineEdit, QMainWindow,
                                QMenu, QMessageBox, QProgressBar, QPushButton, QStackedWidget, QTabBar, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QWidgetAction)
 
 from . import homepage, icons, tabviews, tools
 from .bookmarks_ui import BookmarksBar, BookmarksDialog, BookmarkStrip, save_favicon
@@ -23,6 +23,21 @@ from .passwords import SaveBar
 from .sleeper import TabSleeper, is_asleep, touch
 from .store import SEARCH_ENGINES
 from .webview import BrowserTab
+
+# The ⋮ menu (and its submenus): roomy rows with icons, like Chrome's main menu.
+MAIN_MENU_STYLE = """
+QMenu { background: #1d2029; border: 1px solid #2f3547; border-radius: 10px; padding: 6px 0; }
+QMenu::item { padding: 7px 28px 7px 12px; margin: 0 6px; border-radius: 6px; }
+QMenu::item:selected { background: #2a3040; }
+QMenu::item:disabled { color: #6b7385; }
+QMenu::icon { padding-left: 10px; }
+QMenu::separator { height: 1px; background: #2b3040; margin: 5px 0; }
+QMenu::right-arrow { right: 10px; }
+QWidget#zoomrow { background: transparent; }
+QWidget#zoomrow QLabel { background: transparent; }
+QPushButton#zoombtn { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
+QPushButton#zoombtn:hover { background: #2a3040; border-color: #3a4256; }
+"""
 
 HOSTLIKE = re.compile(r"^(localhost|(\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:]+\]|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#].*)?$", re.I)
 SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)
@@ -181,15 +196,16 @@ class MainWindow(QMainWindow):
         from .omnibox import Omnibox
         self.omnibox = Omnibox(self)
         self.star = self._tool("star", "Bookmark this page (Ctrl+D)", lambda: self.toggle_bookmark(edit=True))
-        self.ai_btn = self._tool("ai", "Pelagic AI (Ctrl+Shift+A)", lambda: self.toggle_panel())
-        self.settings_btn = self._tool("gear", "Settings (Ctrl+,)", lambda: self.open_settings())
+        self.ai_btn = self._tool("ai", "Sidebar: Pelagic AI (Ctrl+Shift+A)", lambda: self.toggle_panel())
         from .extensions_ui import ExtensionsButton
         self.ext_btn = ExtensionsButton(self)
-        self.menu_btn = self._tool("more", "Menu", None)
+        self.dls_btn = self._tool("", "Downloads (Ctrl+J)", lambda: self.ctx.show_downloads(self))
+        self.dls_btn.setIcon(icons.svg_icon("download"))
+        self.menu_btn = self._tool("more", "Customize and control Pelagic", None)
         for w in (self.back_btn, self.fwd_btn, self.reload_btn, self.home_btn):
             h.addWidget(w)
         h.addWidget(self.addr, 1)
-        for w in (self.star, self.ext_btn, self.ai_btn, self.settings_btn, self.menu_btn):
+        for w in (self.star, self.ai_btn, self.ext_btn, self.dls_btn, self.menu_btn):
             h.addWidget(w)
         self.profile_btn = None
         if getattr(ctx, "hub", None) is not None:
@@ -918,76 +934,140 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ menu & shortcuts
     def _build_menu(self):
+        """The ⋮ menu: a Chrome-style overlay with the everyday items first, a zoom row, and the rest under
+        "More tools"."""
         m = QMenu(self)
+        m.setObjectName("mainmenu")
+        m.setStyleSheet(MAIN_MENU_STYLE)
+        m.setToolTipsVisible(True)
 
-        def add(text, slot, key=None):
+        def add(menu, glyph, text, slot, key=None):
             # Shortcuts are registered once in _shortcuts(); the menu only displays them.
-            a = m.addAction(text + (f"\t{key}" if key else ""))
+            a = menu.addAction(icons.svg_icon(glyph) if glyph else QIcon(), text + (f"\t{key}" if key else ""))
             a.triggered.connect(lambda _=False: slot())
             return a
-        add("New tab", lambda: self.open_tab(), "Ctrl+T")
-        add("New window", lambda: self.ctx.new_window(), "Ctrl+N")
-        add("New private window", self.ctx.new_private_window, "Ctrl+Shift+N")
-        add("Reopen closed tab", self.strip.reopen_closed, "Ctrl+Shift+T")
-        add("Search tabs…", self.strip.search_tabs)
-        add("Split view", lambda: self.strip.split_view(), "Ctrl+Shift+E")
-        add("Group tabs by site", self.strip.group_by_site)
-        autog = m.addAction("Keep tabs grouped by site")
+
+        def sub(menu, glyph, text):
+            sm = menu.addMenu(icons.svg_icon(glyph) if glyph else QIcon(), text)
+            sm.setStyleSheet(MAIN_MENU_STYLE)
+            sm.setToolTipsVisible(True)
+            return sm
+        add(m, "tab", "New tab", lambda: self.open_tab(), "Ctrl+T")
+        add(m, "window", "New window", lambda: self.ctx.new_window(), "Ctrl+N")
+        add(m, "private", "New private window", self.ctx.new_private_window, "Ctrl+Shift+N")
+        m.addSeparator()
+        add(m, "key", "Passwords and autofill", self.show_passwords)
+        add(m, "history", "History", self.show_history, "Ctrl+H")
+        add(m, "download", "Downloads", lambda: self.ctx.show_downloads(self), "Ctrl+J")
+        add(m, "star", "Bookmarks", self.show_bookmarks, "Ctrl+Shift+O")
+        tabs = sub(m, "groups", "Tabs")
+        add(tabs, None, "Reopen closed tab", self.strip.reopen_closed, "Ctrl+Shift+T")
+        add(tabs, None, "Search tabs…", self.strip.search_tabs)
+        add(tabs, None, "Split view", lambda: self.strip.split_view(), "Ctrl+Shift+E")
+        add(tabs, None, "Group tabs by site", self.strip.group_by_site)
+        autog = tabs.addAction("Keep tabs grouped by site")
         autog.setCheckable(True)
         autog.setToolTip("Tabs from the same site are put into a group as they open")
         autog.triggered.connect(self.set_auto_group)
-        m.aboutToShow.connect(lambda: autog.setChecked(bool(self.store.get("auto_group_tabs"))))
-        vert = m.addAction("Vertical tabs")
+        vert = tabs.addAction("Vertical tabs")
         vert.setCheckable(True)
         vert.triggered.connect(self.set_vertical_tabs)
-        m.aboutToShow.connect(lambda: vert.setChecked(bool(self.store.get("vertical_tabs"))))
+        m.aboutToShow.connect(lambda: (autog.setChecked(bool(self.store.get("auto_group_tabs"))),
+                                       vert.setChecked(bool(self.store.get("vertical_tabs")))))
         if not self.private:
-            ws = m.addMenu("Workspaces")
+            ws = tabs.addMenu("Workspaces")
+            ws.setStyleSheet(MAIN_MENU_STYLE)
             ws.aboutToShow.connect(lambda: tabviews.fill_menu(self, ws))
             m.aboutToShow.connect(lambda: ws.setTitle(f"Workspace: {tabviews.current_workspace(self.store)}"))
+        add(m, "ext", "Extensions", lambda: self.ext_btn.showMenu())
+        add(m, "auto", "Automations", self.show_automations)
+        add(m, "trash", "Delete browsing data…", lambda: self.open_settings("privacy"))
         m.addSeparator()
-        add("Bookmarks…", self.show_bookmarks, "Ctrl+Shift+O")
-        add("History…", self.show_history, "Ctrl+H")
-        add("Reading list…", self.show_reading_list)
-        add("Add page to reading list", self.add_to_reading_list, "Alt+Shift+R")
-        add("Downloads…", self.ctx.show_downloads, "Ctrl+J")
-        add("Download video or audio…", self.download_media)
-        add("Passwords…", self.show_passwords)
-        add("Addresses and cards…", self.show_autofill)
-        add("Site permissions…", self.show_site_permissions)
+        zoom = QWidgetAction(m)
+        zoom.setDefaultWidget(self._zoom_row(m))
+        m.addAction(zoom)
         m.addSeparator()
-        add("Find in page", self.show_find, "Ctrl+F")
-        add("Reader mode", lambda: tools.toggle_reader(self), "F9")
-        add("Translate page…", lambda: tools.translate_page(self))
-        shots = m.addMenu("Screenshot")
+        add(m, "print", "Print…", self.print_page, "Ctrl+P")
+        add(m, "find", "Find in page", self.show_find, "Ctrl+F")
+        add(m, "sparkle", "Pelagic AI", lambda: self.toggle_panel(), "Ctrl+Shift+A")
+        if not self.private:
+            add(m, "sync", "Sync", lambda: self.open_settings("sync"))
+        more = sub(m, "tools", "More tools")
+        add(more, None, "Reading list…", self.show_reading_list)
+        add(more, None, "Add page to reading list", self.add_to_reading_list, "Alt+Shift+R")
+        add(more, None, "Download video or audio…", self.download_media)
+        add(more, None, "Reader mode", lambda: tools.toggle_reader(self), "F9")
+        add(more, None, "Translate page…", lambda: tools.translate_page(self))
+        shots = more.addMenu("Screenshot")
+        shots.setStyleSheet(MAIN_MENU_STYLE)
         for text, kind, key in (("Select an area", "area", "Ctrl+Shift+S"), ("Visible part of the page", "visible", None),
                                 ("Whole page", "full", None)):
             shots.addAction(text + (f"\t{key}" if key else "")).triggered.connect(
                 lambda _=False, k=kind: tools.screenshot(self, k))
-        add("Picture-in-picture", lambda: tools.picture_in_picture(self))
-        add("Zoom in", lambda: self._zoom(0.1))
-        add("Zoom out", lambda: self._zoom(-0.1))
-        add("Reset zoom", lambda: self._zoom(0))
-        add("Open file…", self.open_file, "Ctrl+O")
-        add("Save page as…", self.save_page, "Ctrl+S")
-        add("Print…", self.print_page, "Ctrl+P")
-        add("Save page as PDF…", self.print_pdf)
-        add("Show bookmarks bar", self.toggle_bookmarks_bar, "Ctrl+Shift+B")
+        add(more, None, "Picture-in-picture", lambda: tools.picture_in_picture(self))
+        add(more, None, "Open file…", self.open_file, "Ctrl+O")
+        add(more, None, "Save page as…", self.save_page, "Ctrl+S")
+        add(more, None, "Save page as PDF…", self.print_pdf)
+        add(more, None, "Addresses and cards…", self.show_autofill)
+        add(more, None, "Site permissions…", self.show_site_permissions)
+        add(more, None, "Token usage…", self.show_usage)
+        add(more, None, "Show bookmarks bar", self.toggle_bookmarks_bar, "Ctrl+Shift+B")
+        more.addSeparator()
+        add(more, None, "Developer tools", self.toggle_devtools, "Ctrl+Shift+I")
+        add(more, None, "Inspect element", lambda: self.toggle_devtools(element=True), "Ctrl+Shift+C")
+        add(more, None, "View page source", self.view_source, "Ctrl+U")
         m.addSeparator()
-        add("Developer tools", self.toggle_devtools, "Ctrl+Shift+I")
-        add("Inspect element", lambda: self.toggle_devtools(element=True), "Ctrl+Shift+C")
-        add("View page source", self.view_source, "Ctrl+U")
-        m.addSeparator()
-        add("Pelagic AI panel", lambda: self.toggle_panel(), "Ctrl+Shift+A")
-        add("Automations…", self.show_automations)
-        add("Token usage…", self.show_usage)
-        add("Settings…", self.open_settings, "Ctrl+,")
-        m.addSeparator()
-        add("About Pelagic", lambda: QMessageBox.about(
+        add(m, "gear", "Settings", self.open_settings, "Ctrl+,")
+        add(m, "info", "About Pelagic", lambda: QMessageBox.about(
             self, "Pelagic", "Pelagic — a Chromium-based browser with a built-in AI agent.\n"
             "Works with Gemini, Claude, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama and many more."))
+        self.main_menu = m
         self.menu_btn.setMenu(m)
         self.menu_btn.setPopupMode(QToolButton.InstantPopup)
+        self.menu_btn.setStyleSheet("QToolButton::menu-indicator{image:none}")
+
+    def _zoom_row(self, menu) -> QWidget:
+        """The menu's "Zoom  −  100%  +  ⛶" row (it stays open while you click − and +)."""
+        row = QWidget()
+        row.setObjectName("zoomrow")
+        h = QHBoxLayout(row)
+        h.setContentsMargins(14, 2, 10, 2)
+        h.setSpacing(4)
+        ic = QLabel()
+        ic.setPixmap(icons.svg_icon("zoom").pixmap(18, 18))
+        label = QLabel("Zoom")
+        pct = QPushButton()
+        pct.setToolTip("Reset zoom (Ctrl+0)")
+
+        def show():
+            t = self.current_tab()
+            pct.setText(f"{round((t.zoomFactor() if t else 1.0) * 100)}%")
+
+        def step(d):
+            self._zoom(d)
+            show()
+        out = QPushButton("\u2212")
+        out.setToolTip("Make text smaller (Ctrl+-)")
+        out.clicked.connect(lambda: step(-0.1))
+        inn = QPushButton("+")
+        inn.setToolTip("Make text larger (Ctrl+=)")
+        inn.clicked.connect(lambda: step(0.1))
+        pct.clicked.connect(lambda: step(0))
+        fs = QPushButton()
+        fs.setIcon(icons.svg_icon("fullscreen"))
+        fs.setToolTip("Full screen (F11)")
+        fs.clicked.connect(lambda: (menu.close(), self.set_fullscreen(not self.isFullScreen())))
+        h.addWidget(ic)
+        h.addSpacing(8)
+        h.addWidget(label, 1)
+        for w in (out, pct, inn, fs):
+            w.setObjectName("zoombtn")
+            h.addWidget(w)
+        pct.setFixedWidth(60)
+        for w in (out, inn, fs):
+            w.setFixedWidth(34)
+        menu.aboutToShow.connect(show)
+        return row
 
     def _shortcuts(self):
         def sc(key, fn):
@@ -1006,7 +1086,7 @@ class MainWindow(QMainWindow):
         sc("Ctrl+D", lambda: self.toggle_bookmark(edit=True))
         sc("Ctrl+H", self.show_history)
         sc("Ctrl+Shift+O", self.show_bookmarks)
-        sc("Ctrl+J", self.ctx.show_downloads)
+        sc("Ctrl+J", lambda: self.ctx.show_downloads(self))
         sc("Ctrl+F", self.show_find)
         sc("Ctrl+O", self.open_file)
         sc("F9", lambda: tools.toggle_reader(self))

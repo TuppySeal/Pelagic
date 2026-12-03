@@ -5,7 +5,7 @@ Linux. This page is the quick list; the [README](README.md) explains how to use 
 [CHANGELOG](CHANGELOG.md) says which version added what.
 
 ## AI assistant and agent
-- **AI panel** (sparkle button, Ctrl+Shift+A): ask questions or describe a task. The agent opens pages, clicks,
+- **AI sidebar** (Ctrl+Shift+A): ask questions or describe a task. The agent opens pages, clicks,
   types and scrolls while you watch, then answers from what it found. Stop it any time.
 - **Ask Pelagic AI** on any selected text from the right-click menu.
 - **Sign in with OpenRouter** instead of pasting a key: one login covers Claude, GPT, Gemini and more.
@@ -37,10 +37,13 @@ Linux. This page is the quick list; the [README](README.md) explains how to use 
 ## Browsing
 - Address bar autocomplete from history, bookmarks and search suggestions.
 - Customisable **homepage**: shortcuts or most visited sites, ocean, colour or photo backgrounds, clock and date.
-- **Bookmarks** with folders, site icons, a bookmarks bar and a bookmark manager (Ctrl+Shift+O).
+- **Bookmarks** with folders, site logos (fetched from the sites themselves, also for homepage shortcuts), a
+  bookmarks bar and a bookmark manager (Ctrl+Shift+O).
 - **History** page (including read-only access to Google Chrome's history) and a **reading list**.
 - **Reader mode**, AI **page translation**, **screenshots** and **picture-in-picture**.
-- **Downloads** manager (Ctrl+J) with pause, resume and retry.
+- **Downloads** (toolbar button or Ctrl+J) with pause, resume and retry, shown your way: an overlay under the
+  toolbar, a Downloads tab or a small window.
+- Chrome-style **⋮ menu** with a zoom row and the less common tools under *More tools*.
 - **Print** (Ctrl+P) and save as PDF.
 - **Open files**: formatted Markdown, readable text and code files, PDFs and pictures.
 - **YouTube downloads** as video or audio (personal use only).

@@ -521,6 +521,11 @@ class Agent(QObject):
             return
         plan = parse_plan(out)
         if not plan:
+            # A plain conversational answer ("hello" -> "Hi! How can I help?") before any action: that is the
+            # answer, not a broken action, so show it instead of retrying three times.
+            if not self.turns and out.strip() and "{" not in out:
+                self._end("done", out.strip())
+                return
             self.bad += 1
             if self.bad >= 3:
                 detail = "The provider returned an empty answer." if not out.strip() else (

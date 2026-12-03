@@ -175,3 +175,64 @@ def with_badge(base: QIcon, count: int) -> QIcon:
         p.end()
         ic.addPixmap(pix)
     return ic
+
+
+# ------------------------------------------------------------------ menu / toolbar glyphs (20x20 SVG line icons)
+# Same grid and line weight as the painted icons above; used by the ⋮ menu and the downloads button.
+_SVG = {
+    "download": '<path d="M10 3.5V13M6 9L10 13L14 9M4 16.5H16"/>',
+    "tab": '<rect x="3" y="4.5" width="14" height="11" rx="1.5"/><path d="M3 8H17"/>',
+    "window": '<rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path d="M2.5 7.5H17.5"/>',
+    "private": '<path d="M3 9.5H17M5.5 9.5L7 4.5H13L14.5 9.5"/><circle cx="6.5" cy="13.5" r="2.4"/>'
+               '<circle cx="13.5" cy="13.5" r="2.4"/><path d="M8.9 13.2C9.6 12.8 10.4 12.8 11.1 13.2"/>',
+    "profile": '<circle cx="10" cy="6.5" r="3.2"/><path d="M3.5 17C3.5 13 6.5 11.5 10 11.5S16.5 13 16.5 17"/>',
+    "key": '<circle cx="6.5" cy="10" r="3.3"/><path d="M9.8 10H17M14.5 10V12.8M16.8 10V12"/>',
+    "history": '<circle cx="10" cy="10" r="6.8"/><path d="M10 6V10L12.8 11.8"/>',
+    "star": '<path d="M10 2.8L12 7.65L17.23 8.05L13.23 11.45L14.47 16.55L10 13.8L5.53 16.55L6.77 11.45L2.77 8.05'
+            'L8 7.65Z"/>',
+    "groups": '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/>'
+              '<rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>',
+    "ext": '<path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/>',
+    "auto": '<circle cx="10" cy="10" r="2.4"/><path d="M10 3V5M10 15V17M3 10H5M15 10H17M5 5L6.4 6.4M13.6 13.6L15'
+            ' 15M5 15L6.4 13.6M13.6 6.4L15 5"/>',
+    "trash": '<path d="M4 6H16M8 6V4H12V6M5.5 6L6.3 16.5H13.7L14.5 6"/>',
+    "zoom": '<circle cx="8.6" cy="8.6" r="4.6"/><path d="M12.1 12.1L16 16M6.8 8.6H10.4M8.6 6.8V10.4"/>',
+    "print": '<path d="M6 7V3.5H14V7M6 14H4V8.5C4 7.7 4.7 7 5.5 7H14.5C15.3 7 16 7.7 16 8.5V14H14M6 11.5H14V16.5'
+             'H6Z"/>',
+    "sparkle": '<path d="M10 2.5L11.6 8.4L17.5 10L11.6 11.6L10 17.5L8.4 11.6L2.5 10L8.4 8.4Z"/>',
+    "sync": '<path d="M15.5 8A5.8 5.8 0 0 0 4.8 6.5M4.5 12A5.8 5.8 0 0 0 15.2 13.5M4.5 3.5V6.8H7.8M15.5 16.5V13.2'
+            'H12.2"/>',
+    "gear": '<circle cx="10" cy="10" r="2.4"/><path d="M10 2.8V4.6M10 15.4V17.2M2.8 10H4.6M15.4 10H17.2M4.9 4.9'
+            'L6.2 6.2M13.8 13.8L15.1 15.1M4.9 15.1L6.2 13.8M13.8 6.2L15.1 4.9"/>',
+    "tools": '<path d="M12.5 3.5A3.5 3.5 0 0 0 9 8L3.5 13.5L6.5 16.5L12 11A3.5 3.5 0 0 0 16.5 7.5L14 10L10 6Z"/>',
+    "find": '<circle cx="8.6" cy="8.6" r="4.6"/><path d="M12.1 12.1L16 16"/>',
+    "info": '<circle cx="10" cy="10" r="6.8"/><path d="M10 9V14M10 6.2V6.4"/>',
+    "reading": '<path d="M3 4.5H8C9.1 4.5 10 5.4 10 6.5V16C10 15.2 9.3 14.5 8.5 14.5H3ZM17 4.5H12C10.9 4.5 10 5.4'
+               ' 10 6.5V16C10 15.2 10.7 14.5 11.5 14.5H17Z"/>',
+    "fullscreen": '<path d="M3.5 7.5V3.5H7.5M12.5 3.5H16.5V7.5M16.5 12.5V16.5H12.5M7.5 16.5H3.5V12.5"/>',
+    "newchat": '<path d="M11 4H5.5C4.7 4 4 4.7 4 5.5V14.5C4 15.3 4.7 16 5.5 16H14.5C15.3 16 16 15.3 16 14.5V9"/>'
+               '<path d="M14.6 3.2A1.4 1.4 0 0 1 16.6 5.2L10.5 11.3L8 12L8.7 9.5Z"/>',
+    "file": '<path d="M5 2.8H11.5L15 6.3V17.2H5ZM11.5 2.8V6.3H15"/>',
+}
+
+
+def svg_icon(name: str, color: str = FG) -> QIcon:
+    """A line icon from _SVG (falls back to the painted icon of that name)."""
+    if name not in _SVG:
+        return icon(name, color)
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtSvg import QSvgRenderer
+    ic = QIcon()
+    for col, mode in ((color, QIcon.Normal), (DISABLED, QIcon.Disabled)):
+        doc = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{col}" '
+               f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{_SVG[name]}</svg>')
+        r = QSvgRenderer(QByteArray(doc.encode()))
+        for size in (20, 40):
+            pix = QPixmap(size, size)
+            pix.fill(Qt.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.Antialiasing)
+            r.render(p)
+            p.end()
+            ic.addPixmap(pix, mode)
+    return ic

@@ -185,6 +185,8 @@ class BookmarksBar:
         for b in self.store.bookmarks_in(""):
             lay.addWidget(self._bookmark_button(b))
         lay.addStretch(1)
+        from . import favicons   # logos for bookmarked sites not opened in Pelagic yet
+        favicons.fetch_missing(self.store, [b.get("url") for b in self.store.bookmarks])
         has = bool(self.store.bookmarks or self.store.all_folders())
         self.win.bm_bar.setVisible(has and bool(self.store.get("bookmarks_bar")))
 

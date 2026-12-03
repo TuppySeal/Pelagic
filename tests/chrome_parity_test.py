@@ -20,6 +20,16 @@ DL = tempfile.mkdtemp(prefix="atlas_parity_dl_")
 RESULTS = []
 
 
+
+def all_menu_texts(menu):
+    """Every action's text in a menu and its submenus (the ⋮ menu keeps less common items under More tools)."""
+    out = []
+    for a in menu.actions():
+        out.append(a.text())
+        if a.menu() is not None:
+            out += all_menu_texts(a.menu())
+    return out
+
 def check(name, cond, detail=""):
     RESULTS.append((name, bool(cond)))
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""), flush=True)
@@ -183,7 +193,7 @@ def main():
     d.reset_site()
     check("Reset this site forgets its choices", prof.queryPermission(QUrl(base), T.Geolocation).state() == S.Ask
           and prof.queryPermission(QUrl(base), T.Notifications).state() == S.Ask)
-    check("the menu has Site permissions", any("Site permissions" in a.text() for a in win.menu_btn.menu().actions()))
+    check("the menu has Site permissions", any("Site permissions" in t for t in all_menu_texts(win.menu_btn.menu())))
     check("the menu has Print with Ctrl+P", "Print…\tCtrl+P" in [a.text() for a in win.menu_btn.menu().actions()])
 
     # ---------------------------------------------------------------- spell check
@@ -298,7 +308,7 @@ def main():
     check("no offers when turned off", QApplication.activePopupWidget() is None)
     store.set("autofill", True)
     check("the menu has Addresses and cards",
-          any("Addresses and cards" in a.text() for a in win.menu_btn.menu().actions()))
+          any("Addresses and cards" in t for t in all_menu_texts(win.menu_btn.menu())))
     from atlasbrowser.autofill_ui import AutofillDialog
     d = AutofillDialog(af, win)
     check("the Addresses and cards page lists both", d.lists["cards"].count() == 1 and d.lists["addresses"].count() == 1

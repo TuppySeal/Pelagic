@@ -19,7 +19,14 @@ Removed (features taken out), Security (anything that affects safety or privacy)
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
 ### Added
+- **Site logos** for bookmarks, the bookmarks bar and homepage shortcuts, even for sites you haven't opened in
+  Pelagic yet: fetched from the sites themselves (their declared icon, then favicon.ico), never through a
+  third-party service.
+- **Downloads button** on the toolbar, and a setting (Settings → General → *Show downloads*) for how Downloads opens:
+  an overlay under the toolbar (new default, like Chrome), a Downloads tab, or the small window.
 - **Sign in with OpenRouter** (Settings → AI providers): log in instead of pasting an API key. One sign-in gives
   Pelagic AI Claude, GPT, Gemini and hundreds of other models through your OpenRouter account; the key is saved
   encrypted like any other.
@@ -43,8 +50,16 @@ Removed (features taken out), Security (anything that affects safety or privacy)
   settings and any VPN app. Takes effect after a restart.
 
 ### Changed
+- **Toolbar**: the right side is now the AI sidebar, Extensions, Downloads and ⋮. Settings moved into the ⋮ menu.
+- **⋮ menu** works like Chrome's: icons, the everyday items first, a zoom row with − / + / full screen, and the
+  rest under *Tabs* and *More tools*.
+- **AI sidebar is less cluttered**: one top row (provider, a gear for model, always-on instructions and options, and
+  a *New chat* button), a shorter welcome, and one rounded message box with a send / stop button. The status line
+  counts the seconds while the AI works and suggests stopping a slow reply after 30 seconds.
 
 ### Fixed
+- Saying hello (or any plain question) to the agent shows its answer instead of retrying three times and ending
+  with "No complete JSON action".
 - The AI agent can type a whole block of text into a field that has no id in its element list, such as a rich text editor
   (TinyMCE) inside another site's frame: it clicks into the field, then types the text in one action instead of
   one key at a time. Password and card fields are still refused.
@@ -64,5 +79,6 @@ The first public release of Pelagic.
   warnings, reader mode, YouTube downloads and more.
 - Download site at [pelagicbrowser.app](https://pelagicbrowser.app).
 
-[Unreleased]: https://github.com/TuppySeal/Pelagic/compare/v1.0.0.0...HEAD
+[Unreleased]: https://github.com/TuppySeal/Pelagic/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/TuppySeal/Pelagic/releases/tag/v1.1.0
 [1.0.0.0]: https://github.com/TuppySeal/Pelagic/releases/tag/v1.0.0.0

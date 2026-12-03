@@ -132,6 +132,8 @@ def build(store, engine_name: str, search_action: str) -> str:
     o = lambda k: _opt(store, k)   # noqa: E731
     mine = o("home_shortcuts_mode") != "most_visited"
     items = shortcuts(store) if mine else most_visited(store)
+    from . import favicons   # logos for shortcuts to sites not opened in Pelagic yet (fetched in the background)
+    favicons.fetch_missing(store, [s.get("url") for s in items])
     tiles = "".join(_tile(store, i, s, mine) for i, s in enumerate(items))
     if mine and len(items) < MAX_SHORTCUTS:
         tiles += ('<div class="tile"><a class="go" href="?pelagic=add" title="Add shortcut"><span class="ic add">+'
