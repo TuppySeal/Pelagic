@@ -261,7 +261,7 @@ class SettingsDialog(QDialog):
         parent_panel = getattr(self.parent(), "panel", None)
         meter = Meter(parent_panel.session if parent_panel else None)
         run_in_pool(0, lambda: providers.chat(p, key, [{"role": "user", "content": "Reply with the single word: OK"}],
-                                               timeout=45, max_tokens=64, meter=meter), done)
+                                               timeout=45, max_tokens=64, meter=meter, once=True), done)
 
     def _remove_key(self):
         if self.current:

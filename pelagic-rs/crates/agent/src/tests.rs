@@ -385,6 +385,73 @@ fn no_context_keeps_task_last_step_and_page() {
     assert!(full.contains("[7]") && full.chars().count() > all.chars().count());
 }
 
+// ------------------------------------------------------------ token_cache_test.py: History
+/// The text a request begins with that the next one is promised to repeat.
+fn kept(r: &ChatRequest) -> Option<Vec<Message>> {
+    let from = r.fresh_from?;
+    Some(ai::merge_roles(&r.messages[..from]))
+}
+
+#[test]
+fn what_is_marked_for_the_cache_comes_back_unchanged() {
+    let mut a = started(AgentSettings { max_steps: 40, ..settings() });
+    let p = page();
+    let mut before: Option<Vec<Message>> = None;
+    let mut sessions = std::collections::HashSet::new();
+    let (mut rewrites, mut reused) = (0, 0);
+    for n in 0..30 {
+        let r = request(&mut a, &p);
+        sessions.insert(r.session.clone());
+        let now = ai::merge_roles(&r.messages);
+        if let Some(kept) = before.take() {
+            for (i, m) in kept.iter().enumerate() {
+                assert!(now[i].content.starts_with(&m.content), "step {n}, message {i}");
+            }
+            reused += 1;
+        }
+        match kept(&r) {
+            Some(k) if !k.is_empty() => before = Some(k),
+            _ => rewrites += 1,
+        }
+        a.on_reply(r.generation, Ok(format!(r#"{{"action":"scroll","args":{{"pages":{}}}}}"#, n % 3 + 1)), &p);
+        a.on_result(ActionResult::instant(format!("Scrolled to {n}.")), &p);
+    }
+    assert_eq!(sessions.len(), 1, "one task, one id");
+    assert!(reused >= 20 && rewrites <= 9, "{reused} reused, {rewrites} rewritten");
+    let first = sessions.into_iter().next().unwrap();
+    a.start(&p);
+    assert_ne!(request(&mut a, &p).session, first);
+}
+
+#[test]
+fn window_keeps_at_least_the_last_four_steps_in_full() {
+    for count in 1..20 {
+        let t: Vec<(String, String)> = (0..count)
+            .map(|n| (json!({"action": "click", "args": {"id": n}}).to_string(), format!("Clicked [{n}]."))).collect();
+        let msgs = compact_messages(TASK, &t, OBS);
+        let full: Vec<&Message> = msgs.iter().filter(|m| m.role == "assistant").collect();
+        assert!(full.len() >= count.min(4) && full.len() <= 7, "{count}: {}", full.len());
+        assert!(full.last().unwrap().content.contains(&format!("\"id\":{}", count - 1)));
+    }
+    assert_eq!([0, 4, 7, 8, 11, 12].map(window_start), [0, 0, 0, 4, 4, 8]);
+}
+
+#[test]
+fn what_will_not_come_back_is_not_marked() {
+    let mut a = started(AgentSettings { no_context: true, ..settings() });
+    assert_eq!(request(&mut a, &page()).fresh_from, Some(0));
+    let mut a = started(AgentSettings { token_saver: false, ..settings() });
+    assert_eq!(request(&mut a, &page()).fresh_from, None);
+    // a long extract is cut down once a newer step follows it, so the start of the next request differs
+    let mut a = started(settings());
+    let long = format!("Page text:\nSource: A (https://example.test/a)\n{}", "Evidence ".repeat(900));
+    a.turns = vec![(r#"{"action":"extract"}"#.into(), long), (r#"{"action":"back"}"#.into(), "Went back.".into())];
+    assert_eq!(request(&mut a, &page()).fresh_from, Some(0));
+    a.turns.push((r#"{"action":"back"}"#.into(), "Went back.".into()));
+    let r = request(&mut a, &page());
+    assert_eq!(r.fresh_from, Some(r.messages.len() - 1));
+}
+
 // ------------------------------------------------------------ flow
 #[test]
 fn single_mode_runs_only_first_action_and_records_it() {

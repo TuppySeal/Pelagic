@@ -180,10 +180,15 @@ def _extract_error(raw: str) -> str:
 
 # ---------------------------------------------------------------- chat
 def chat(p: Provider, key: str, messages: list[dict], system: str = "", images: list[str] | None = None,
-         timeout: float = 120.0, max_tokens: int = 4096, meter=None) -> str:
+         timeout: float = 120.0, max_tokens: int = 4096, meter=None, once: bool = False, session: str = "") -> str:
     """messages: [{"role": "user"|"assistant", "content": str}]; images (base64 PNG) attach to the last user turn.
 
     meter (usage.Meter) records provider-reported token usage, or a chars/4 estimate when none is reported.
+
+    The rest only decides what a provider's prompt cache is asked to keep (with Save tokens on); the model reads the
+    same text either way. A message with "fresh": True says that it, and everything after it, will be different in
+    the next request. once: nothing follows this request. session: a random id shared by the requests of one task or
+    conversation, so providers that route by it reach the server that already holds their beginning.
     """
     if not p.base_url:
         raise ProviderError("No base URL configured for this provider.")
@@ -191,15 +196,15 @@ def chat(p: Provider, key: str, messages: list[dict], system: str = "", images: 
         raise ProviderError(f"No API key set for {p.name}. Add one in Settings → AI providers.")
     if not (p.model or "").strip():
         raise ProviderError(f"No model selected for {p.name}.")
-    messages = _merge_roles(messages)
+    messages, reuse = _reuse(_merge_roles(messages), once, session)
     started = time.time()
     try:
         if p.kind == "anthropic":
-            text, usage = _chat_anthropic(p, key, messages, system, images, timeout, max_tokens)
+            text, usage = _chat_anthropic(p, key, messages, system, images, timeout, max_tokens, reuse)
         elif p.kind == "gemini":
             text, usage = _chat_gemini(p, key, messages, system, images, timeout, max_tokens)
         else:
-            text, usage = _chat_openai(p, key, messages, system, images, timeout, max_tokens)
+            text, usage = _chat_openai(p, key, messages, system, images, timeout, max_tokens, reuse)
     except Exception as e:
         _report(p, system, messages, images, None, e, started)
         raise
@@ -237,33 +242,112 @@ def _report(p, system, messages, images, text, error, started):
 
 def _merge_roles(messages):
     out: list[dict] = []
+    fresh = False
     for m in messages:
         role = "assistant" if m["role"] == "assistant" else "user"
+        starts = bool(m.get("fresh")) and not fresh   # where the part that changes next time begins
+        fresh = fresh or starts
         if out and out[-1]["role"] == role:
+            if starts:
+                out[-1]["stable"] = len(out[-1]["content"])
             out[-1]["content"] += "\n\n" + m["content"]
         else:
             out.append({"role": role, "content": m["content"]})
+            if starts:
+                out[-1]["stable"] = 0
     if out and out[0]["role"] != "user":
         out.insert(0, {"role": "user", "content": "(start)"})
     return out
 
 
-def _chat_openai(p, key, messages, system, images, timeout, max_tokens=4096):
-    msgs = [{"role": "system", "content": system}] if system else []
+@dataclass(frozen=True)
+class _Reuse:
+    """What of a request will be sent again, for the providers' prompt caches."""
+    once: bool = False                   # nothing follows
+    changing: bool = False               # the end of the request will differ next time
+    mark: tuple[int, int] | None = None  # then: (message, characters of it) where the repeated part ends
+    session: str = ""
+
+
+def _reuse(messages, once, session):
+    """Take the "stable" note _merge_roles left and turn it into a _Reuse."""
+    changing, mark = False, None
     for i, m in enumerate(messages):
-        if images and i == len(messages) - 1 and m["role"] == "user":
-            parts = [{"type": "text", "text": m["content"]}]
-            parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
-            msgs.append({"role": "user", "content": parts})
+        if "stable" in m:
+            changing, chars = True, m.pop("stable")
+            if chars:
+                mark = (i, chars)
+            elif i:
+                mark = (i - 1, len(messages[i - 1]["content"]))
+    return messages, _Reuse(once, changing, mark, session)
+
+
+def _pieces(content: str, chars: int) -> list[str]:
+    """A message cut where its repeated part ends: [repeated] or [repeated, new]."""
+    rest = content[chars:].lstrip("\n")
+    return [content[:chars], rest] if rest else [content]
+
+
+# OpenAI models from GPT-5.6 on charge 1.25x to write their cache and let the request say where to write it
+_OPENAI_VERSION = re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?!\d)")
+
+
+def _openai_takes_breakpoints(model: str) -> bool:
+    m = _OPENAI_VERSION.match(model)
+    return bool(m) and (int(m[1]), int(m[2] or 0)) >= (5, 6)
+
+
+def _chat_openai(p, key, messages, system, images, timeout, max_tokens=4096, reuse=_Reuse()):
+    host = urlparse(p.base_url).hostname
+    native = host == "api.openai.com"
+    router = p.token_saver and host == "openrouter.ai"
+    # Claude through OpenRouter caches only where it is asked to; so does GPT-5.6+ when part of a request is new
+    claude = router and not reuse.once and bool(re.match(r"~?anthropic/", p.model))
+    gpt = p.token_saver and native and _openai_takes_breakpoints(p.model) and (reuse.once or reuse.changing)
+    note = ({"cache_control": {"type": "ephemeral"}} if claude else
+            {"prompt_cache_breakpoint": {"mode": "explicit"}} if gpt and not reuse.once else None)
+    mark = None
+    if note:
+        if reuse.changing:
+            mark = reuse.mark
+        elif len(messages) > 1:   # a conversation: all of it comes back with the next question
+            mark = (len(messages) - 1, len(messages[-1]["content"]))
+        if gpt and mark and messages[mark[0]]["role"] == "assistant":
+            before = next((i for i in range(mark[0] - 1, -1, -1) if messages[i]["role"] == "user"), None)
+            mark = None if before is None else (before, len(messages[before]["content"]))
+
+    def part(text, cached):
+        return {"type": "text", "text": text, **(note if cached else {})}
+
+    msgs = []
+    if system:
+        msgs.append({"role": "system", "content": [part(system, True)] if note else system})
+    for i, m in enumerate(messages):
+        marked = mark is not None and mark[0] == i
+        pictured = bool(images) and i == len(messages) - 1 and m["role"] == "user"
+        if not (marked or pictured):
+            msgs.append({"role": m["role"], "content": m["content"]})
+            continue
+        if marked:
+            parts = [part(t, n == 0) for n, t in enumerate(_pieces(m["content"], mark[1]))]
         else:
-            msgs.append(m)
+            parts = [part(m["content"], False)]
+        if pictured:
+            parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+        msgs.append({"role": m["role"], "content": parts})
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     if p.id == "openrouter":
         headers.update({"X-Title": "Pelagic"})
     url = p.base_url.rstrip("/") + "/chat/completions"
     body = {"model": p.model, "messages": msgs}
-    native = urlparse(p.base_url).hostname == "api.openai.com"
     body["max_completion_tokens" if native else "max_tokens"] = max_tokens
+    if gpt:
+        body["prompt_cache_options"] = {"mode": "explicit"}   # cache only at the marks: nothing nobody will read
+    if reuse.session and not reuse.once:
+        if p.token_saver and native:
+            body["prompt_cache_key"] = reuse.session
+        elif router:
+            body["session_id"] = reuse.session
     data = _http(url, headers, body, timeout)
     try:
         content = data["choices"][0]["message"]["content"]
@@ -272,30 +356,45 @@ def _chat_openai(p, key, messages, system, images, timeout, max_tokens=4096):
     if isinstance(content, list):
         content = "".join(c.get("text", "") for c in content if isinstance(c, dict))
     u = data.get("usage") or {}
-    usage = {"inp": int(u["prompt_tokens"]), "out": int(u.get("completion_tokens") or 0),
-             "cached_in": int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
-             "reported_cost": u.get("cost")} if u.get("prompt_tokens") is not None else None
+    usage = None
+    if u.get("prompt_tokens") is not None:
+        details = u.get("prompt_tokens_details") or {}
+        inp, cached = int(u["prompt_tokens"]), int(details.get("cached_tokens") or 0)
+        usage = {"inp": inp, "out": int(u.get("completion_tokens") or 0), "cached_in": cached,
+                 "cache_write": max(0, min(int(details.get("cache_write_tokens") or 0), inp - cached)),
+                 "reported_cost": u.get("cost")}
     return _strip_think(content or ""), usage
 
 
-def _chat_anthropic(p, key, messages, system, images, timeout, max_tokens=4096):
+def _chat_anthropic(p, key, messages, system, images, timeout, max_tokens=4096, reuse=_Reuse()):
+    caching = p.token_saver and not reuse.once and urlparse(p.base_url).hostname == "api.anthropic.com"
+    mark = reuse.mark if caching else None
     msgs = []
     for i, m in enumerate(messages):
-        if images and i == len(messages) - 1 and m["role"] == "user":
-            parts = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}}
-                     for b in images]
-            parts.append({"type": "text", "text": m["content"]})
-            msgs.append({"role": "user", "content": parts})
-        else:
-            msgs.append(m)
+        marked = mark is not None and mark[0] == i
+        pictured = bool(images) and i == len(messages) - 1 and m["role"] == "user"
+        if not (marked or pictured):
+            msgs.append({"role": m["role"], "content": m["content"]})
+            continue
+        texts = _pieces(m["content"], mark[1]) if marked else [m["content"]]
+        parts = [{"type": "text", "text": t} for t in texts]
+        if marked:
+            parts[0]["cache_control"] = {"type": "ephemeral"}
+        if pictured:
+            # the picture is new every time, so it goes after anything that is cached
+            at = 1 if marked and len(parts) > 1 else 0
+            parts[at:at] = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}}
+                            for b in images]
+        msgs.append({"role": m["role"], "content": parts})
     body = {"model": p.model, "max_tokens": max_tokens, "messages": msgs}
     if system:
         body["system"] = system
-    if p.token_saver and urlparse(p.base_url).hostname == "api.anthropic.com":
-        # Keep the stable system/page prefix reusable even when the newest observation changes.
+    if caching:
         if system:
             body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-        if len(messages) > 1:
+        # A conversation comes back whole, so Anthropic may cache up to its end. Where the end changes (the agent's
+        # view of the page) the mark above stops before it: cache writes cost 25% extra and would never be read.
+        if not reuse.changing and len(messages) > 1:
             body["cache_control"] = {"type": "ephemeral"}
     if p.model.startswith("claude-fable"):
         # thinking is always on for Fable models and counts toward max_tokens; leave room for the answer too

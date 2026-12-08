@@ -446,7 +446,9 @@ fn ask_ai(app: &mut App, name: &str, prompt: String) {
     let name = name.to_string();
     std::thread::spawn(move || {
         let meter = ai::Meter::new();
-        let out = ai::chat(&p, &key, &[ai::Message::user(prompt)], CHAT_SYSTEM, 700, Some(&meter)).map_err(|e| e.to_string());
+        let out = ai::chat_with(&p, &key, &[ai::Message::user(prompt)], &ai::ChatOptions {
+            system: CHAT_SYSTEM, max_tokens: 700, meter: Some(&meter), once: true, ..Default::default()
+        }).map_err(|e| e.to_string());
         ui.later(delay, move |app| match out {
             Ok(text) => {
                 let text = if text.trim().is_empty() { "(empty reply)".to_string() } else { text };

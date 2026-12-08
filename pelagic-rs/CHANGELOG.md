@@ -8,6 +8,11 @@ Newest first. The Python Pelagic has its own changelog in [`../CHANGELOG.md`](..
 Changes since the 0.1.2 preview. The version number has not been raised yet.
 
 ### Changed
+- Fewer AI tokens are paid for, without the model being told any less. With *Save tokens* on, a provider's prompt cache
+  is only asked to keep what the next request sends again (Anthropic was being paid extra to cache the page the agent
+  reads afresh at every step, and Claude through OpenRouter wasn't cached at all); the agent shortens its history four
+  steps at a time, keeping the last four to seven in full; requests to OpenAI and OpenRouter carry a random id for the
+  task or chat; and page text sent to the chat leaves out empty lines and long runs of one repeated line.
 - Renamed from "Pelagic Rust Preview" to **Pelagic: Project Manta**. Setup upgrades the old preview, and "Open with"
   entries made under the old name are renamed.
 - The Pelagic AI entry in the ⋮ menu has Pelagic's wave icon, as in the sidebar.

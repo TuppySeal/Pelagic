@@ -20,6 +20,15 @@ Removed (features taken out), Security (anything that affects safety or privacy)
 
 ## [Unreleased]
 
+### Changed
+- Fewer AI tokens are paid for, without the model being told any less. With *Save tokens* on, a provider's prompt cache
+  is only asked to keep what the next request sends again: Anthropic was being paid extra to cache the page the agent
+  reads afresh at every step, and Claude through OpenRouter wasn't cached at all. The agent now shortens its history
+  four steps at a time (keeping the last four to seven in full), so the cached part stays the same between steps, and
+  requests to OpenAI and OpenRouter carry a random id for the task or chat so they reach the same cache.
+- Page translation sends a string that appears several times on a page only once, without the page source's
+  indentation.
+
 ### Fixed
 - The agent could print a search as text (`<invoke name="search">…`) instead of doing it, when a model answered in its
   own function-call markup. That markup is now carried out like any other action, with the same questions before risky

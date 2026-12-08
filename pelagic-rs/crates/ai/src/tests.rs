@@ -454,6 +454,149 @@ fn registry_overrides_custom_and_keys() {
     assert!(is_configured(None, &p));
 }
 
+// ------------------------------------------------------------ token_cache_test.py: what providers are asked to cache
+fn agent_shape() -> Vec<Message> {
+    vec![Message::user("TASK: find it"), Message::assistant(r#"{"action":"back"}"#), Message::user("RESULT: Went back."),
+         Message::user("CURRENT PAGE\n[1] <a> \"Next\"")]
+}
+
+fn conversation() -> Vec<Message> {
+    vec![Message::user("q1"), Message::assistant("a1"), Message::user("q2")]
+}
+
+fn body_of(p: &Provider, messages: &[Message], o: ChatOptions) -> Value {
+    crate::providers::request_body(p, messages, &ChatOptions { system: "INSTRUCTIONS", ..o })
+}
+
+fn count(body: &Value, word: &str) -> usize {
+    body.to_string().matches(word).count()
+}
+
+#[test]
+fn claude_caches_the_history_but_not_the_page_that_changes() {
+    let p = prov(Kind::Anthropic, "https://api.anthropic.com", "claude-sonnet-5-5", "anthropic");
+    let ephemeral = json!({"type": "ephemeral"});
+    let imgs = vec!["QUJD".to_string()];
+    let body = body_of(&p, &agent_shape(),
+                       ChatOptions { images: &imgs, fresh_from: Some(3), session: "s1", ..Default::default() });
+    assert!(body.get("cache_control").is_none(), "an automatic breakpoint would sit on the changing page");
+    assert_eq!(body["system"], json!([{"type": "text", "text": "INSTRUCTIONS", "cache_control": ephemeral}]));
+    let last = &body["messages"][2]["content"];
+    assert_eq!(last[0], json!({"type": "text", "text": "RESULT: Went back.", "cache_control": ephemeral}));
+    assert_eq!(last[1]["type"], "image");
+    assert_eq!(last[2], json!({"type": "text", "text": "CURRENT PAGE\n[1] <a> \"Next\""}));
+    assert_eq!(count(&body, "cache_control"), 2);
+    assert!(body.get("session_id").is_none() && body.get("prompt_cache_key").is_none());
+    // nothing of the history comes back: only the instructions are kept
+    let body = body_of(&p, &agent_shape(), ChatOptions { fresh_from: Some(0), ..Default::default() });
+    assert_eq!(count(&body, "cache_control"), 1);
+    assert_eq!(body["system"][0]["cache_control"], ephemeral);
+}
+
+#[test]
+fn claude_conversation_and_one_off_requests() {
+    let p = prov(Kind::Anthropic, "https://api.anthropic.com", "claude-sonnet-5-5", "anthropic");
+    let ephemeral = json!({"type": "ephemeral"});
+    let body = body_of(&p, &conversation(), ChatOptions::default());
+    assert_eq!(body["cache_control"], ephemeral);
+    assert_eq!(body["messages"], json!([{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"},
+                                        {"role": "user", "content": "q2"}]));
+    let body = body_of(&p, &conversation()[..1], ChatOptions::default());
+    assert!(body.get("cache_control").is_none());
+    assert_eq!(body["system"][0]["cache_control"], ephemeral);
+    // nothing follows, Save tokens is off, or this isn't Anthropic's own address
+    assert_eq!(count(&body_of(&p, &conversation(), ChatOptions { once: true, ..Default::default() }), "cache_control"), 0);
+    let mut off = p.clone();
+    off.token_saver = false;
+    assert_eq!(count(&body_of(&off, &conversation(), ChatOptions::default()), "cache_control"), 0);
+    let other = prov(Kind::Anthropic, "http://127.0.0.1:1", "m", "t");
+    assert_eq!(count(&body_of(&other, &conversation(), ChatOptions::default()), "cache_control"), 0);
+}
+
+#[test]
+fn openai_gets_a_cache_key_and_nothing_older_models_do_not_know() {
+    let p = prov(Kind::OpenAI, "https://api.openai.com/v1", "gpt-4o-mini", "openai");
+    let body = body_of(&p, &agent_shape(), ChatOptions { fresh_from: Some(3), session: "s1", ..Default::default() });
+    assert_eq!(body["prompt_cache_key"], "s1");
+    assert!(body.get("prompt_cache_options").is_none() && count(&body, "breakpoint") == 0);
+    assert_eq!(body["messages"][0], json!({"role": "system", "content": "INSTRUCTIONS"}));
+    assert_eq!(body["messages"][3],
+               json!({"role": "user", "content": "RESULT: Went back.\n\nCURRENT PAGE\n[1] <a> \"Next\""}));
+    let body = body_of(&p, &conversation(), ChatOptions { once: true, session: "s1", ..Default::default() });
+    assert!(body.get("prompt_cache_key").is_none());
+}
+
+#[test]
+fn gpt_5_6_writes_its_cache_only_where_it_will_be_read() {
+    let p = prov(Kind::OpenAI, "https://api.openai.com/v1", "gpt-5.6-sol", "openai");
+    let mark = json!({"mode": "explicit"});
+    let body = body_of(&p, &agent_shape(), ChatOptions { fresh_from: Some(3), ..Default::default() });
+    assert_eq!(body["prompt_cache_options"], mark);
+    assert_eq!(body["messages"][0]["content"][0]["prompt_cache_breakpoint"], mark);
+    let last = &body["messages"][3]["content"];
+    assert_eq!(last[0]["prompt_cache_breakpoint"], mark);
+    assert!(last[1].get("prompt_cache_breakpoint").is_none());
+    // the repeated part ends with the assistant's reply: the mark goes on the user message before it
+    let body = body_of(&p, &conversation(), ChatOptions { fresh_from: Some(2), ..Default::default() });
+    assert_eq!(body["messages"][1]["content"][0]["prompt_cache_breakpoint"], mark);
+    assert_eq!(body["messages"][2], json!({"role": "assistant", "content": "a1"}));
+    // a conversation that comes back whole: the service's own placing is right
+    let body = body_of(&p, &conversation(), ChatOptions::default());
+    assert!(body.get("prompt_cache_options").is_none() && count(&body, "breakpoint") == 0);
+    // nothing follows: nothing is written
+    let body = body_of(&p, &conversation(), ChatOptions { once: true, ..Default::default() });
+    assert_eq!(body["prompt_cache_options"], mark);
+    assert_eq!(count(&body, "prompt_cache_breakpoint"), 0);
+    for (model, takes) in [("gpt-5.6", true), ("gpt-5.7-mini", true), ("gpt-6", true), ("gpt-5.5", false),
+                           ("gpt-5", false), ("gpt-4o", false), ("o3", false)] {
+        let p = prov(Kind::OpenAI, "https://api.openai.com/v1", model, "openai");
+        let body = body_of(&p, &conversation(), ChatOptions { once: true, ..Default::default() });
+        assert_eq!(body.get("prompt_cache_options").is_some(), takes, "{model}");
+    }
+}
+
+#[test]
+fn openrouter_asks_claude_to_cache_and_keeps_a_task_on_one_server() {
+    let p = prov(Kind::OpenAI, "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-5.5", "openrouter");
+    let ephemeral = json!({"type": "ephemeral"});
+    let body = body_of(&p, &agent_shape(), ChatOptions { fresh_from: Some(3), session: "s1", ..Default::default() });
+    assert_eq!(body["session_id"], "s1");
+    assert_eq!(body["messages"][0]["content"][0]["cache_control"], ephemeral);
+    assert_eq!(body["messages"][3]["content"][0]["cache_control"], ephemeral);
+    assert_eq!(count(&body, "cache_control"), 2);
+    let body = body_of(&p, &conversation(), ChatOptions::default());
+    assert_eq!(body["messages"][3]["content"][0]["cache_control"], ephemeral);
+    let other = prov(Kind::OpenAI, "https://openrouter.ai/api/v1", "google/gemini-3.8-flash", "openrouter");
+    let body = body_of(&other, &conversation(), ChatOptions { session: "s1", ..Default::default() });
+    assert_eq!(body["session_id"], "s1");
+    assert_eq!(body["messages"][3], json!({"role": "user", "content": "q2"}));
+    // any other service gets the request it always got
+    let plain = prov(Kind::OpenAI, "http://127.0.0.1:1/v1", "anthropic/claude-sonnet-5.5", "t");
+    let body = body_of(&plain, &agent_shape(), ChatOptions { fresh_from: Some(3), session: "s1", ..Default::default() });
+    assert!(body.get("session_id").is_none() && body.get("prompt_cache_key").is_none());
+    assert_eq!(count(&body, "cache_control") + count(&body, "breakpoint"), 0);
+}
+
+#[test]
+fn reported_cache_writes_are_counted_and_kept_consistent() {
+    let s = serve(|_| resp(200, json!({"choices": [{"message": {"content": "ok"}}], "usage": {
+        "prompt_tokens": 100, "completion_tokens": 5,
+        "prompt_tokens_details": {"cached_tokens": 60, "cache_write_tokens": 90}}})));
+    let mut p = prov(Kind::OpenAI, &s.base, "m", "t");
+    p.rates = Some(json!({"input": 1, "output": 0, "cache_input": 0, "cache_write": 2}));
+    let meter = Meter::new();
+    chat(&p, "test-key", &hi(), "", 16, Some(&meter)).unwrap();
+    // 60 read, so at most 40 of the 100 can have been written (40 * $2 per million)
+    let cost = meter.snapshot().cost_usd.expect("a consistent breakdown is priced");
+    assert!((cost - 80e-6).abs() < 1e-12, "{cost}");
+}
+
+#[test]
+fn session_ids_are_random_and_short() {
+    let (a, b) = (new_session_id(), new_session_id());
+    assert!(a != b && a.starts_with("pelagic-") && a.len() == 40, "{a} {b}");
+}
+
 #[test]
 fn hostnames() {
     use crate::providers::hostname;

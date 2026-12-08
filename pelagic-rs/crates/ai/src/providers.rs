@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -465,12 +466,28 @@ pub struct ChatOptions<'a> {
     pub timeout: Duration,
     pub max_tokens: u32,
     pub meter: Option<&'a Meter>,
+    // The rest only decides what a provider's prompt cache is asked to keep (with Save tokens on); the model reads
+    // the same text either way.
+    /// The first message that, with everything after it, will be different in the next request.
+    pub fresh_from: Option<usize>,
+    /// Nothing follows this request.
+    pub once: bool,
+    /// A random id ([`new_session_id`]) shared by the requests of one task or conversation, so providers that route
+    /// by it reach the server that already holds their beginning. "" for none.
+    pub session: &'a str,
 }
 
 impl Default for ChatOptions<'_> {
     fn default() -> Self {
-        ChatOptions { system: "", images: &[], timeout: Duration::from_secs(120), max_tokens: 4096, meter: None }
+        ChatOptions { system: "", images: &[], timeout: Duration::from_secs(120), max_tokens: 4096, meter: None,
+                      fresh_from: None, once: false, session: "" }
     }
+}
+
+/// A random id for one task or conversation (from std's randomly keyed hasher; not a secret).
+pub fn new_session_id() -> String {
+    let (a, b) = (RandomState::new().hash_one(0u8), RandomState::new().hash_one(1u8));
+    format!("pelagic-{a:016x}{b:016x}")
 }
 
 /// Chat with the default 120 s timeout and no images.
@@ -491,12 +508,13 @@ pub fn chat_with(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions)
     if p.model.trim().is_empty() {
         return err(format!("No model selected for {}.", p.name));
     }
-    let messages = merge_roles(messages);
+    let (messages, changing, mark) = merge_marked(messages, o.fresh_from);
+    let reuse = Reuse { once: o.once, changing, mark, session: o.session };
     let (started, clock) = (SystemTime::now(), Instant::now());
     let result = match p.kind {
-        Kind::Anthropic => chat_anthropic(p, key, &messages, o),
+        Kind::Anthropic => chat_anthropic(p, key, &messages, o, &reuse),
         Kind::Gemini => chat_gemini(p, key, &messages, o),
-        Kind::OpenAI => chat_openai(p, key, &messages, o),
+        Kind::OpenAI => chat_openai(p, key, &messages, o, &reuse),
     };
     let (text, usage) = match result {
         Ok(r) => r,
@@ -522,23 +540,92 @@ pub fn chat_with(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions)
     Ok(text)
 }
 
+/// The body [`chat_with`] sends to an OpenAI-compatible or Anthropic service, for tests of services at addresses a
+/// test can't stand in for.
+#[cfg(test)]
+pub(crate) fn request_body(p: &Provider, messages: &[Message], o: &ChatOptions) -> Value {
+    let (messages, changing, mark) = merge_marked(messages, o.fresh_from);
+    let reuse = Reuse { once: o.once, changing, mark, session: o.session };
+    match p.kind {
+        Kind::Anthropic => anthropic_body(p, &messages, o, &reuse),
+        _ => openai_body(p, &messages, o, &reuse),
+    }
+}
+
 /// Merge consecutive same-role turns (anything not "assistant" is "user") and make the first turn a user turn.
 pub fn merge_roles(messages: &[Message]) -> Vec<Message> {
+    merge_marked(messages, None).0
+}
+
+/// A place in the merged conversation: (message, bytes of its content).
+type Mark = (usize, usize);
+
+/// [`merge_roles`], also finding where the part that comes back next time ends when the messages from `fresh_from` on
+/// will be different: (merged, whether the end changes, where the repeated part ends if anything but the system
+/// prompt is repeated).
+fn merge_marked(messages: &[Message], fresh_from: Option<usize>) -> (Vec<Message>, bool, Option<Mark>) {
     let mut out: Vec<Message> = Vec::new();
-    for m in messages {
+    let mut start: Option<Mark> = None;
+    for (n, m) in messages.iter().enumerate() {
         let role = if m.role == "assistant" { "assistant" } else { "user" };
+        let starts = fresh_from == Some(n);
         match out.last_mut() {
             Some(last) if last.role == role => {
+                if starts {
+                    start = Some((out.len() - 1, out[out.len() - 1].content.len()));
+                }
+                let last = out.last_mut().expect("just matched");
                 last.content.push_str("\n\n");
                 last.content.push_str(&m.content);
             }
-            _ => out.push(Message { role: role.into(), content: m.content.clone() }),
+            _ => {
+                if starts {
+                    start = Some((out.len(), 0));
+                }
+                out.push(Message { role: role.into(), content: m.content.clone() });
+            }
         }
     }
     if out.first().is_some_and(|m| m.role != "user") {
         out.insert(0, Message { role: "user".into(), content: "(start)".into() });
+        start = start.map(|(i, at)| (i + 1, at));
     }
-    out
+    let mark = match start {
+        Some((i, at)) if at > 0 => Some((i, at)),
+        Some((i, _)) if i > 0 => Some((i - 1, out[i - 1].content.len())),
+        _ => None,
+    };
+    (out, start.is_some(), mark)
+}
+
+/// What of a request will be sent again, for the providers' prompt caches.
+struct Reuse<'a> {
+    /// Nothing follows.
+    once: bool,
+    /// The end of the request will differ next time...
+    changing: bool,
+    /// ...and this is where the repeated part ends.
+    mark: Option<Mark>,
+    session: &'a str,
+}
+
+/// A message cut where its repeated part ends: [repeated] or [repeated, new].
+fn pieces(content: &str, at: usize) -> Vec<&str> {
+    let rest = content[at..].trim_start_matches('\n');
+    if rest.is_empty() { vec![&content[..at]] } else { vec![&content[..at], rest] }
+}
+
+/// OpenAI models from GPT-5.6 on charge 1.25x to write their cache and let the request say where to write it.
+fn openai_takes_breakpoints(model: &str) -> bool {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^gpt-(\d+)(?:\.(\d+))?").unwrap());
+    VERSION.captures(model).is_some_and(|c| {
+        let n = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<u64>().ok()).unwrap_or(0);
+        (n(1), n(2)) >= (5, 6)
+    })
+}
+
+fn ephemeral() -> Value {
+    json!({"type": "ephemeral"})
 }
 
 fn as_int(v: Option<&Value>) -> i64 {
@@ -560,21 +647,78 @@ fn unexpected(data: &Value) -> ProviderError {
 
 type ChatResult = Result<(String, Option<CallUsage>), ProviderError>;
 
-fn chat_openai(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions) -> ChatResult {
+fn openai_body(p: &Provider, messages: &[Message], o: &ChatOptions, reuse: &Reuse) -> Value {
+    let host = hostname(&p.base_url);
+    let native = host.as_deref() == Some("api.openai.com");
+    let router = p.token_saver && host.as_deref() == Some("openrouter.ai");
+    // Claude through OpenRouter caches only where it is asked to; so does GPT-5.6+ when part of a request is new
+    let claude = router && !reuse.once
+        && (p.model.starts_with("anthropic/") || p.model.starts_with("~anthropic/"));
+    let gpt = p.token_saver && native && openai_takes_breakpoints(&p.model) && (reuse.once || reuse.changing);
+    let note: Option<(&str, Value)> = if claude {
+        Some(("cache_control", ephemeral()))
+    } else if gpt && !reuse.once {
+        Some(("prompt_cache_breakpoint", json!({"mode": "explicit"})))
+    } else {
+        None
+    };
+    let whole = |i: usize| (i, messages[i].content.len());
+    let mut mark = match &note {
+        None => None,
+        Some(_) if reuse.changing => reuse.mark,
+        // a conversation: all of it comes back with the next question
+        Some(_) => (messages.len() > 1).then(|| whole(messages.len() - 1)),
+    };
+    if gpt && mark.is_some_and(|(i, _)| messages[i].role == "assistant") {
+        let end = mark.map_or(0, |(i, _)| i);
+        mark = messages[..end].iter().rposition(|m| m.role == "user").map(whole);
+    }
+    let part = |text: &str, cached: bool| {
+        let mut v = json!({"type": "text", "text": text});
+        if let (true, Some((field, value))) = (cached, &note) {
+            v[*field] = value.clone();
+        }
+        v
+    };
+
     let mut msgs: Vec<Value> = Vec::new();
     if !o.system.is_empty() {
-        msgs.push(json!({"role": "system", "content": o.system}));
+        let content = if note.is_some() { json!([part(o.system, true)]) } else { json!(o.system) };
+        msgs.push(json!({"role": "system", "content": content}));
     }
     for (i, m) in messages.iter().enumerate() {
-        if !o.images.is_empty() && i == messages.len() - 1 && m.role == "user" {
-            let mut parts = vec![json!({"type": "text", "text": m.content})];
+        let at = mark.filter(|(j, _)| *j == i).map(|(_, at)| at);
+        let pictured = !o.images.is_empty() && i == messages.len() - 1 && m.role == "user";
+        if at.is_none() && !pictured {
+            msgs.push(json!({"role": m.role, "content": m.content}));
+            continue;
+        }
+        let mut parts: Vec<Value> = match at {
+            Some(at) => pieces(&m.content, at).into_iter().enumerate().map(|(n, t)| part(t, n == 0)).collect(),
+            None => vec![part(&m.content, false)],
+        };
+        if pictured {
             parts.extend(o.images.iter().map(
                 |b| json!({"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{b}")}})));
-            msgs.push(json!({"role": "user", "content": parts}));
-        } else {
-            msgs.push(json!({"role": m.role, "content": m.content}));
+        }
+        msgs.push(json!({"role": m.role, "content": parts}));
+    }
+    let mut body = json!({"model": p.model, "messages": msgs});
+    body[if native { "max_completion_tokens" } else { "max_tokens" }] = json!(o.max_tokens);
+    if gpt {
+        body["prompt_cache_options"] = json!({"mode": "explicit"}); // cache only at the marks: nothing nobody reads
+    }
+    if !reuse.session.is_empty() && !reuse.once {
+        if p.token_saver && native {
+            body["prompt_cache_key"] = json!(reuse.session);
+        } else if router {
+            body["session_id"] = json!(reuse.session);
         }
     }
+    body
+}
+
+fn chat_openai(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions, reuse: &Reuse) -> ChatResult {
     let mut headers: Vec<(&str, String)> = Vec::new();
     if !key.is_empty() {
         headers.push(("Authorization", format!("Bearer {key}")));
@@ -583,9 +727,7 @@ fn chat_openai(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions) -
         headers.push(("X-Title", "Pelagic".into()));
     }
     let url = format!("{}/chat/completions", p.base_url.trim_end_matches('/'));
-    let native = hostname(&p.base_url).as_deref() == Some("api.openai.com");
-    let mut body = json!({"model": p.model, "messages": msgs});
-    body[if native { "max_completion_tokens" } else { "max_tokens" }] = json!(o.max_tokens);
+    let body = openai_body(p, messages, o, reuse);
     let data = http(&url, &headers, Some(&body), o.timeout, 3)?;
     let content = data
         .get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("message")).and_then(|m| m.as_object())
@@ -596,12 +738,17 @@ fn chat_openai(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions) -
         other => py_str(other),
     };
     let u = data.get("usage").and_then(Value::as_object);
-    let usage = u.filter(|u| present(u.get("prompt_tokens"))).map(|u| CallUsage {
-        inp: as_int(u.get("prompt_tokens")),
-        out: as_int(u.get("completion_tokens")),
-        cached_in: as_int(u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens"))),
-        reported_cost: u.get("cost").filter(|v| !v.is_null()).cloned(),
-        ..Default::default()
+    let usage = u.filter(|u| present(u.get("prompt_tokens"))).map(|u| {
+        let detail = |k: &str| as_int(u.get("prompt_tokens_details").and_then(|d| d.get(k)));
+        let (inp, cached) = (as_int(u.get("prompt_tokens")), detail("cached_tokens"));
+        CallUsage {
+            inp,
+            out: as_int(u.get("completion_tokens")),
+            cached_in: cached,
+            cache_write: detail("cache_write_tokens").min(inp - cached).max(0),
+            reported_cost: u.get("cost").filter(|v| !v.is_null()).cloned(),
+            ..Default::default()
+        }
     });
     Ok((strip_think(&content), usage))
 }
@@ -610,37 +757,55 @@ fn text_field(o: &Map<String, Value>) -> String {
     o.get("text").map(py_str).unwrap_or_default()
 }
 
-fn chat_anthropic(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions) -> ChatResult {
+fn anthropic_body(p: &Provider, messages: &[Message], o: &ChatOptions, reuse: &Reuse) -> Value {
+    let direct = hostname(&p.base_url).as_deref() == Some("api.anthropic.com");
+    let caching = p.token_saver && direct && !reuse.once;
+    let mark = reuse.mark.filter(|_| caching);
     let mut msgs: Vec<Value> = Vec::new();
     for (i, m) in messages.iter().enumerate() {
-        if !o.images.is_empty() && i == messages.len() - 1 && m.role == "user" {
-            let mut parts: Vec<Value> = o.images.iter().map(
-                |b| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}}))
-                .collect();
-            parts.push(json!({"type": "text", "text": m.content}));
-            msgs.push(json!({"role": "user", "content": parts}));
-        } else {
+        let at = mark.filter(|(j, _)| *j == i).map(|(_, at)| at);
+        let pictured = !o.images.is_empty() && i == messages.len() - 1 && m.role == "user";
+        if at.is_none() && !pictured {
             msgs.push(json!({"role": m.role, "content": m.content}));
+            continue;
         }
+        let texts = at.map_or_else(|| vec![m.content.as_str()], |at| pieces(&m.content, at));
+        let mut parts: Vec<Value> = texts.iter().map(|t| json!({"type": "text", "text": t})).collect();
+        if at.is_some() {
+            parts[0]["cache_control"] = ephemeral();
+        }
+        if pictured {
+            // the picture is new every time, so it goes after anything that is cached
+            let first = usize::from(at.is_some() && parts.len() > 1);
+            parts.splice(first..first, o.images.iter().map(
+                |b| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}})));
+        }
+        msgs.push(json!({"role": m.role, "content": parts}));
     }
-    let direct = hostname(&p.base_url).as_deref() == Some("api.anthropic.com");
     let mut body = json!({"model": p.model, "max_tokens": o.max_tokens, "messages": msgs});
     if !o.system.is_empty() {
         body["system"] = json!(o.system);
     }
-    if p.token_saver && direct {
-        // Keep the stable system/page prefix reusable even when the newest observation changes.
+    if caching {
         if !o.system.is_empty() {
-            body["system"] = json!([{"type": "text", "text": o.system, "cache_control": {"type": "ephemeral"}}]);
+            body["system"] = json!([{"type": "text", "text": o.system, "cache_control": ephemeral()}]);
         }
-        if messages.len() > 1 {
-            body["cache_control"] = json!({"type": "ephemeral"});
+        // A conversation comes back whole, so Anthropic may cache up to its end. Where the end changes (the agent's
+        // view of the page) the mark above stops before it: cache writes cost 25% extra and would never be read.
+        if !reuse.changing && messages.len() > 1 {
+            body["cache_control"] = ephemeral();
         }
     }
     if p.model.starts_with("claude-fable") {
         // thinking is always on for Fable models and counts toward max_tokens; leave room for the answer too
         body["max_tokens"] = json!(o.max_tokens.max(16000));
     }
+    body
+}
+
+fn chat_anthropic(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions, reuse: &Reuse) -> ChatResult {
+    let direct = hostname(&p.base_url).as_deref() == Some("api.anthropic.com");
+    let body = anthropic_body(p, messages, o, reuse);
     let base = p.base_url.trim_end_matches('/');
     let url = format!("{base}{}", if base.ends_with("/v1") { "/messages" } else { "/v1/messages" });
     let headers: Vec<(&str, String)> = vec![("x-api-key", key.into()), ("anthropic-version", "2023-06-01".into())];
@@ -680,7 +845,7 @@ fn chat_anthropic(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions
         // Newer Claude models think first (hidden, so the thinking block is empty) and occasionally stop there
         // without writing anything. Hand the turn back once and ask for the answer.
         let mut retry = body.clone();
-        let mut more = msgs.clone();
+        let mut more = body["messages"].as_array().cloned().unwrap_or_default();
         more.push(json!({"role": "assistant", "content": data["content"]}));
         more.push(json!({"role": "user", "content": "Your last reply had no visible text. Please write your answer now."}));
         retry["messages"] = Value::Array(more);

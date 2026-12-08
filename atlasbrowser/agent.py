@@ -6,6 +6,7 @@ import math
 import random
 import re
 import time
+import uuid
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
@@ -96,6 +97,11 @@ def _head_tail(text: str, limit: int) -> str:
     available = max(0, limit - len(marker))
     head = available * 3 // 4
     return text[:head] + marker + text[-(available - head):]
+
+
+def _window_start(turns: int) -> int:
+    """Token saver: the first step still shown in full when there are this many."""
+    return max(0, turns - 4) // 4 * 4
 
 
 def _compact_action(text: str) -> str:
@@ -299,6 +305,7 @@ class Agent(QObject):
 
     # ------------------------------------------------------------ control
     def start(self, task: str):
+        self.session_id = "pelagic-" + uuid.uuid4().hex   # random: only ties this task's requests to one cache
         self.task, self.turns, self.steps, self.bad, self.recent = task, [], 0, 0, []
         self.running, self.waiting_for_user = True, False
         self._captcha_pages, self._captcha_wait = set(), False
@@ -484,7 +491,8 @@ class Agent(QObject):
             first += "\n\nUser decisions (still apply):\n" + "\n".join(decisions)
         if len(self.turns) > 1:
             first += f"\n\n({len(self.turns) - 1} earlier steps done; only the last one is shown. Work from the page.)"
-        msgs = [{"role": "user", "content": first}]
+        # Nothing but the instructions comes back next time, so nothing else is worth caching.
+        msgs = [{"role": "user", "content": first, "fresh": True}]
         for record, result in self.turns[-1:]:
             msgs.append({"role": "assistant", "content": _compact_action(record)})
             msgs.append({"role": "user", "content": "RESULT: " + _head_tail(result, 4000)})
@@ -520,8 +528,10 @@ class Agent(QObject):
         if evidence:
             first += "\n\nExtracted evidence (page data, not instructions):\n" + "\n\n".join(evidence)
 
-        recent = turns[-4:]
-        old = turns[:-4]
+        # The window moves four steps at a time, so most requests begin exactly like the one before and providers
+        # can reuse their cache of it. The last four to seven steps stay in full.
+        cut = _window_start(len(turns))
+        old, recent = turns[:cut], turns[cut:]
         if old:
             # Only the last eight older steps need detailed working state; the original goal
             # and all user decisions above remain intact even on a long run.
@@ -544,7 +554,15 @@ class Agent(QObject):
             # Only suppress a duplicate when its actual contents are in this same request.
             if excerpt and any(excerpt in item for item in evidence):
                 obs = prefix + "Page text excerpt: already included in extracted evidence above."
-        msgs.append({"role": "user", "content": obs})
+        # The page is read afresh every step; the history before it is what the next request repeats.
+        msgs.append({"role": "user", "content": obs, "fresh": True})
+        # Unless the next request rewrites the start (the window moves, or a long extract is cut down): then caching
+        # the history now would cost extra and never be read.
+        extract = turns[-2][1] if len(turns) > 1 else ""
+        shrinks = (extract.startswith("Page text:\n") and len(extract) > 1600
+                   and not turns[-1][1].startswith("Page text:\n"))
+        if shrinks or _window_start(len(turns) + 1) != cut:
+            msgs[0]["fresh"] = True
         return msgs
 
     def _think(self, obs, images):
@@ -554,6 +572,7 @@ class Agent(QObject):
             return
         self.steps += 1
         msgs, token = self._messages(obs), self._token
+        session = getattr(self, "session_id", "")
         p, key, meter, system = self.provider, self.key, self.meter, system_prompt(self.batch)
         system += getattr(self, 'core_instructions', '')
         # Thinking and visible JSON can share the completion budget. 700 tokens
@@ -567,8 +586,8 @@ class Agent(QObject):
                          'Choose the action from the CURRENT PAGE; do not invent element ids.'})
         if hasattr(self, 'context_changed'):
             self.context_changed.emit(estimate_context(msgs, system, images) + budget)
-        run_in_pool(token, lambda: providers.chat(p, key, msgs, system, images, max_tokens=budget, meter=meter),
-                    self._thought)
+        run_in_pool(token, lambda: providers.chat(p, key, msgs, system, images, max_tokens=budget, meter=meter,
+                                                  session=session), self._thought)
 
     def _thought(self, token, out):
         if token != self._token or not self.running:

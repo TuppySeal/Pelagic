@@ -6,6 +6,7 @@ use crate::store::Store;
 use crate::{App, Ev};
 use ai::{Message, Meter, ProviderConfig};
 use serde_json::{Value, json};
+use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
 pub const WIDTH: f64 = 380.0;
@@ -28,6 +29,34 @@ pub struct PanelState {
     pub generation: u64,
     pub busy: bool,
     pub session: Option<Arc<Meter>>,
+    /// Random id of the conversation, for the provider's prompt cache; empty until it asks something.
+    pub chat_id: String,
+}
+
+/// Save tokens: page text without trailing spaces, empty lines and runs of one repeated line. Words and
+/// indentation (code) are kept.
+fn tidy(text: &str) -> String {
+    let mut out = String::new();
+    let mut lines = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).peekable();
+    while let Some(line) = lines.next() {
+        let mut count = 1;
+        while lines.next_if_eq(&line).is_some() {
+            count += 1;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+        let note = format!(" [repeated x{count}]");
+        if (count - 1) * (line.len() + 1) > note.len() {
+            out.push_str(&note);
+        } else {
+            for _ in 1..count {
+                let _ = write!(out, "\n{line}");
+            }
+        }
+    }
+    out
 }
 
 pub fn providers_json(store: &Store, keys: &dyn Fn(&str) -> Option<String>) -> Value {
@@ -140,6 +169,7 @@ impl App {
             "openrouter_signin" => self.openrouter_signin(),
             "clear" => {
                 self.panel_state.history.clear();
+                self.panel_state.chat_id.clear();
                 self.panel_state.generation += 1;
             }
             "confirm" => self.agent_confirm(msg["id"].as_u64().unwrap_or(0), msg["yes"].as_bool().unwrap_or(false)),
@@ -214,6 +244,7 @@ impl App {
             drop(store);
             return self.ai_done(turn, Err("Pick an AI provider first.".into()), String::new());
         };
+        let saving = store.get_bool("token_saver", true);
         let mut system = CHAT_SYSTEM.to_string();
         // the script returns JSON.stringify(...), which the webview hands back JSON-encoded once more
         let page: Value = serde_json::from_str::<String>(&page).ok()
@@ -226,10 +257,10 @@ impl App {
                 system += &format!("Selected text: {}\n", &sel.chars().take(3000).collect::<String>());
             }
             system += "Page text:\n";
+            let text = if saving { tidy(text) } else { text.to_string() };
             system += &text.chars().take(12000).collect::<String>();
         }
         system += &ai::core_system(&store.settings);
-        let saving = store.get_bool("token_saver", true);
         drop(store);
         let messages: Vec<Message> = if no_context {
             self.panel_state.history.last().cloned().into_iter().collect()
@@ -243,13 +274,22 @@ impl App {
             return self.ai_done(turn, Err(format!("{} has no API key yet. Paste one under the gear button above (or in \
                                                  Settings → AI){env}.", provider.name)), String::new());
         }
+        // Without history, or once old messages drop off the front, the next request differs from its first message
+        // on: only the instructions and page are worth caching.
+        let fresh_from = (saving && (no_context || self.panel_state.history.len() + 2 > 12)).then_some(0);
+        if self.panel_state.chat_id.is_empty() {
+            self.panel_state.chat_id = ai::new_session_id();
+        }
+        let chat_id = self.panel_state.chat_id.clone();
         let session = self.panel_state.session.get_or_insert_with(|| Arc::new(Meter::new())).clone();
         let proxy = self.proxy.clone();
         let label = format!("{} · {}", provider.name, provider.model);
         std::thread::spawn(move || {
             let meter = Meter::with_parent(session.clone());
-            let out = ai::chat(&provider, &key, &messages, &system, if saving { 2048 } else { 4096 }, Some(&meter))
-                .map_err(|e| e.to_string());
+            let out = ai::chat_with(&provider, &key, &messages, &ai::ChatOptions {
+                system: &system, max_tokens: if saving { 2048 } else { 4096 }, meter: Some(&meter), fresh_from,
+                session: &chat_id, ..Default::default()
+            }).map_err(|e| e.to_string());
             let usage = format!("{} · session {}", meter.short(), session.short());
             let _ = proxy.send_event(Ev::AiDone { turn, result: out.map(|t| (label, t)), usage });
         });
@@ -276,3 +316,12 @@ impl App {
 
 /// Shared API key map (provider id -> key), filled from the encrypted key store when available.
 pub type ApiKeys = Arc<Mutex<std::collections::HashMap<String, String>>>;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tidied_page_text_keeps_its_words_and_indentation() {
+        let page = "Title\r\n\r\n   \n    run()\nAdd to basket\nAdd to basket\nAdd to basket\n1\n1\nEnd  \n";
+        assert_eq!(super::tidy(page), "Title\n    run()\nAdd to basket [repeated x3]\n1\n1\nEnd");
+    }
+}

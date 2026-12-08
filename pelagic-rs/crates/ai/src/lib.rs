@@ -38,6 +38,6 @@ pub use context::{InstructionSet, Settings, active_set, core_enabled, core_syste
 pub use pricing::{PRICING_CHECKED, Rates, estimate_cost, lookup_rates, nonnegative_number, normalize_rates};
 pub use providers::{CallEntry, ChatOptions, CustomProvider, FALLBACK_MODELS, Kind, PRESETS, Provider, ProviderConfig,
                     ProviderError, ProviderOverride, add_call_listener, all_providers, chat, chat_with, find_provider,
-                    is_configured, is_model_gone, list_models, list_models_timeout, merge_roles, pick_model,
-                    remove_call_listener, resolve_key, strip_think};
+                    is_configured, is_model_gone, list_models, list_models_timeout, merge_roles, new_session_id,
+                    pick_model, remove_call_listener, resolve_key, strip_think};
 pub use usage::{CallUsage, CostData, Meter, MeterSnapshot, format_cost};

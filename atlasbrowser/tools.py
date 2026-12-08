@@ -225,16 +225,16 @@ COLLECT_JS = r"""
 })()
 """
 APPLY_JS = r"""
-(function (start, out) {
+(function (changes) {
   var s = window.__pelagicTr; if (!s) return 0;
-  for (var i = 0; i < out.length; i++) {
-    var n = s.nodes[start + i]; if (!n || typeof out[i] !== 'string') continue;
-    var o = s.orig[start + i], lead = o.match(/^\s*/)[0], tail = o.match(/\s*$/)[0];
-    n.textContent = lead + out[i].trim() + tail;
+  for (var i = 0; i < changes.length; i++) {
+    var at = changes[i][0], out = changes[i][1], n = s.nodes[at]; if (!n || typeof out !== 'string') continue;
+    var o = s.orig[at], lead = o.match(/^\s*/)[0], tail = o.match(/\s*$/)[0];
+    n.textContent = lead + out.trim() + tail;
   }
   document.documentElement.dataset.pelagicTranslated = '1';
-  return out.length;
-})(%s, %s)
+  return changes.length;
+})(%s)
 """
 RESTORE_JS = r"""
 (function () { var s = window.__pelagicTr; if (!s) return false;
@@ -257,6 +257,15 @@ def parse_array(text: str, n: int):
     except ValueError:
         return None
     return out if isinstance(out, list) and len(out) == n else None
+
+
+def distinct_texts(texts: list[str]) -> tuple[list[str], list[list[int]]]:
+    """Each different string once, without the page source's indentation, and the text nodes it stands for. Menus,
+    buttons and table cells repeat; APPLY_JS gives every node back its own leading and trailing space."""
+    where: dict[str, list[int]] = {}
+    for i, t in enumerate(texts):
+        where.setdefault(re.sub(r"[ \t]*\r?\n[ \t]*", "\n", t.strip()), []).append(i)
+    return list(where), list(where.values())
 
 
 def batches(texts: list[str]) -> list[tuple[int, list[str]]]:
@@ -311,7 +320,8 @@ def translate_page(win, lang: str | None = None, ask: bool = True):
         if not texts:
             win.notify("There's no text to translate on this page.")
             return
-        jobs = batches(texts)
+        unique, nodes = distinct_texts(texts)
+        jobs = batches(unique)
         state = {"left": len(jobs), "failed": 0}
         for start, chunk in jobs:
             def done(_tok, out, start=start, chunk=chunk):
@@ -321,7 +331,8 @@ def translate_page(win, lang: str | None = None, ask: bool = True):
                 if arr is None:
                     state["failed"] += 1
                 else:
-                    tab.run_js(APPLY_JS % (start, json.dumps(arr)))
+                    tab.run_js(APPLY_JS % json.dumps([[node, new] for k, new in enumerate(arr)
+                                                      for node in nodes[start + k]]))
                     tab._translated = True
                 state["left"] -= 1
                 if state["left"] == 0:
@@ -333,8 +344,8 @@ def translate_page(win, lang: str | None = None, ask: bool = True):
                         msg = f"Translated most of the page to {lang} ({state['failed']} part(s) failed)."
                     win.notify(msg)
             run_in_pool(0, lambda chunk=chunk: providers.chat(
-                p, key, [{"role": "user", "content": json.dumps(chunk, ensure_ascii=False)}],
-                translate_system(lang), max_tokens=8000, meter=win.panel.session), done)
+                p, key, [{"role": "user", "content": json.dumps(chunk, ensure_ascii=False, separators=(",", ":"))}],
+                translate_system(lang), max_tokens=8000, meter=win.panel.session, once=True), done)
     tab.run_js(COLLECT_JS, collected)
 
 

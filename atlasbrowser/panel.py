@@ -9,6 +9,7 @@ import json
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal, QUrl
@@ -109,6 +110,20 @@ def page_excerpt(text: str, query: str, limit: int = 8000) -> str:
     return excerpt + "\n[Page excerpt shortened; turn off Save tokens for more context.]"
 
 
+def cache_hints(msgs: list[dict], history: int, system: str, no_context: bool) -> tuple[list[dict], bool]:
+    """Save tokens: (messages, once) for a chat request, so a provider's prompt cache is only asked to keep what the
+    next question sends again."""
+    if "\n[Page excerpt shortened;" in system:
+        return msgs, True       # the excerpt is picked for this question, so even the instructions will differ
+    msgs = list(msgs)
+    if no_context:
+        msgs[0] = {**msgs[0], "fresh": True}     # the next question takes its place
+    elif 1 < len(msgs) < history:
+        # Older exchanges are being left out, so the next request will differ right after the opening one
+        msgs[1] = {**msgs[1], "fresh": True}
+    return msgs, False
+
+
 def md_to_html(text: str) -> str:
     doc = QTextDocument()
     doc.setMarkdown(text)
@@ -183,6 +198,7 @@ class AIPanel(QWidget):
         super().__init__(parent)
         self.win, self.store = win, store
         self.history: list[dict] = []
+        self.chat_id = "pelagic-" + uuid.uuid4().hex   # random: only ties a conversation's requests to one cache
         self.model_cache: dict[str, list[str]] = dict(store.get("model_cache") or {})
         self._fetched: set[str] = set()
         self.agent: Agent | None = None
@@ -740,6 +756,7 @@ class AIPanel(QWidget):
         if self.busy:
             self.stop()
         self.history.clear()
+        self.chat_id = "pelagic-" + uuid.uuid4().hex
         self.agent = None
         self._last_answer = ""
         self._request_memory = ""
@@ -1056,7 +1073,11 @@ class AIPanel(QWidget):
                 return
             saving = self.store.get("token_saver") is not False
             msgs = [dict(self.history[-1])] if self._no_context() else chat_messages(self.history, saving)
+            session = self.chat_id
             system = self._context_system(ctx, text) + self._memory_system(memory) + core_system(self.store)
+            once = False
+            if saving:
+                msgs, once = cache_hints(msgs, len(self.history), system, self._no_context())
             self._show_context(estimate_context(msgs, system) + (2048 if saving else 4096))
 
             def done(_t, out):
@@ -1074,8 +1095,8 @@ class AIPanel(QWidget):
                 self.say(f"{p.name} · {p.model}", out or "(empty reply)")
                 self._set_busy(False, "")
                 self._task_end("chat", p, text, meter)
-            run_in_pool(0, lambda: providers.chat(p, key, msgs, system,
-                                                max_tokens=2048 if saving else 4096, meter=meter), done)
+            run_in_pool(0, lambda: providers.chat(p, key, msgs, system, max_tokens=2048 if saving else 4096,
+                                                meter=meter, once=once, session=session), done)
         self._page_context(with_ctx)
 
     def _start_compare(self, text):
@@ -1119,7 +1140,7 @@ class AIPanel(QWidget):
                         self.status.setText(f"Waiting for {self._pending} more…")
                 run_in_pool(0, lambda p=p, key=key, pm=pm: providers.chat(
                     p, key, [{"role": "user", "content": text}], system,
-                    max_tokens=2048 if p.token_saver else 4096, meter=pm), done)
+                    max_tokens=2048 if p.token_saver else 4096, meter=pm, once=True), done)
         self._page_context(with_ctx)
 
     def _start_agent(self, text):
@@ -1219,7 +1240,7 @@ class AIPanel(QWidget):
             self._task_end("watch", p, w.name, meter, "error" if isinstance(out, Exception) else "done")
         self._append("", html.escape(f"“{w.name}” matched — asking {p.name} once…"), "step")
         run_in_pool(0, lambda: providers.chat(p, key, [{"role": "user", "content": user}], CHAT_SYSTEM,
-                                              meter=meter, max_tokens=700), done)
+                                              meter=meter, max_tokens=700, once=True), done)
 
     def watch_agent(self, w):
         """An automation matched and has an AI task: open the page and let the agent work on it."""
