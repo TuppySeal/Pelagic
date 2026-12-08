@@ -1,26 +1,73 @@
-# Pelagic (Rust)
+# Pelagic: Project Manta
 
-A rebuild of Pelagic in Rust, in progress. It runs on the system's web engine: WebView2 (Chromium) on Windows and
-WebKitGTK on Linux, through [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao).
-The Python app in `../atlasbrowser` is still the one that ships until this one catches up.
+Pelagic rebuilt in Rust (the preview was called "Pelagic Rust Preview" before). It runs on the system's web engine,
+WebView2 (Chromium) on Windows, through [wry](https://github.com/tauri-apps/wry) and
+[tao](https://github.com/tauri-apps/tao). The Python app in `../atlasbrowser` is still the one that ships until this one
+catches up. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Supported systems
+
+| System | State |
+| --- | --- |
+| Windows 10 and 11, 64-bit (x86_64) | Preview. Needs the Microsoft Edge WebView2 Runtime (built into Windows 11). |
+| Windows on Arm | Not built or tested. |
+| Linux | **Not supported; don't offer a download.** It hasn't been built or started there. The internal pages use the Windows address form (`http://pelagic.localhost/`) and the window is assembled with calls that WebKitGTK handles differently. Ad blocking, download controls and the proxy setting need WebView2. A Linux build has to pass a start-up smoke test before it is advertised. |
+| macOS | Not supported. |
 
 ## Status
 
 | Stage | What | State |
 | --- | --- | --- |
 | 1 | Window, tabs, address bar, start page, history, bookmarks (folders), downloads, settings | Working |
-| 2 | Ad blocker (EasyList/EasyPrivacy), blocked domains (Pi-hole style), proxy/VPN | Working on Windows (ad blocking needs WebView2 request interception, so not yet on Linux) |
+| 2 | Ad blocker (EasyList/EasyPrivacy), blocked domains (Pi-hole style), proxy/VPN | Working on Windows |
 | 3 | AI panel (26 providers, saved keys, instruction sets, No context), browsing agent, automations | Working |
 | 4 | Passwords and autofill, extensions/userscripts, gallery, dark mode, unsafe-site warnings, folder sync, profiles, site permissions, tab groups | Working (see Not yet) |
 
-Not yet: Linux testing (the toolbar menus raise the chrome webview with a Windows-only call), custom group colours and
-dragging groups, the puzzle menu's "Block domain…" and gallery shortcuts.
+Not yet: private windows, restoring the last session's tabs, custom group colours and dragging groups, the puzzle menu's
+"Block domain…" and gallery shortcuts, Linux.
 
-Features plug in through `src/features/` (one file per feature, see `features/mod.rs`); `tools/HELPER_RULES.md` describes how
-to work on them in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
+## Keyboard
 
-Data lives in `%LOCALAPPDATA%\Pelagic` (`$XDG_DATA_HOME/Pelagic` on Linux, or `PELAGIC_HOME`). On first start it
-copies bookmarks, bookmark folders and homepage/search/blocking settings from the Python profile, read only.
+- Tab strip: arrow keys, Home and End move along it; Enter selects a tab; Ctrl+Space (or Ctrl+Enter) marks it and
+  Shift+Enter marks a run; Delete closes it, or all marked ones; Shift+F10 or the menu key opens its menu.
+- Menus: arrow keys, Home, End, Tab, Enter and Escape. Escape puts the focus back where the menu was opened from.
+- F6: from the page to a question or notice in the toolbar if there is one (its text, not a button), else to the
+  address bar; again to the address bar and back to the page. A page can't trigger it.
+
+Not checked yet: the AI panel, the resource limiter and the downloads bubble with a keyboard or a screen reader, and
+any screen reader by ear.
+
+## Your data, and coming from the Python Pelagic
+
+Data lives in `%LOCALAPPDATA%\Pelagic` (or `PELAGIC_HOME`). The earlier "Pelagic Rust Preview" used the same folder, so
+installing this over it keeps everything.
+
+The first start reads the Python Pelagic's profile (`%LOCALAPPDATA%\AtlasBrowser`) and never writes to it:
+
+| | What |
+| --- | --- |
+| Copied | Bookmarks and bookmark folders; homepage, search engine, bookmarks bar, ad blocker and blocked-domain settings; saved passwords, addresses and cards; extensions; automations |
+| Used, not copied | API keys saved there (read at each start, as are keys in environment variables); the homepage background picture (shown from the Python folder until you choose another) |
+| Not brought over | History, cookies and website sign-ins, named profiles, open tabs |
+
+Passwords, addresses, cards and extensions are copied only if this profile has none; saved passwords never go into a
+profile chosen with `PELAGIC_HOME`.
+
+## What Pelagic connects to
+
+Besides the sites you visit:
+
+- ad-block, blocked-domain and unsafe-site lists;
+- site logos for bookmarks, homepage shortcuts and history, fetched from those sites themselves (bookmarks and
+  shortcuts also in advance, before you open them);
+- the AI provider you picked, when you use AI: your message, the recent conversation, your always-on instructions and,
+  unless No context is on or the page box is unticked, the page's address, title, selected text and text. The agent
+  sends what it sees on the pages it works through, including your tabs, and screenshots if they are turned on;
+- the password breach check (only the first 5 characters of a password's hash), when you run it;
+- OpenRouter, when you sign in with it; and extension download addresses, when you install or update one.
+
+Settings → Proxy and VPN covers both the web pages and these requests (`src/netproxy.rs`); its text says what the
+"computer's settings" choice does and doesn't cover.
 
 ## Layout
 
@@ -28,27 +75,59 @@ copies bookmarks, bookmark folders and homepage/search/blocking settings from th
 - `src/store.rs`: settings, bookmarks, history (JSON files).
 - `src/pages_glue.rs`: serves `pelagic://` pages and handles their commands.
 - `src/intercept.rs`: request blocking (WebView2 `WebResourceRequested`).
+- `src/downloads.rs`: downloads, on the engine's own controls.
+- `src/netproxy.rs`: the proxy setting, for the engine and for Pelagic's own requests.
+- `src/features/`: one file per feature (see `features/mod.rs`); `tools/HELPER_RULES.md` describes how to work on them
+  in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
 - `crates/netfilter`: ad-block filter engine and domain blocklists.
-- `crates/ai`: AI providers, usage and cost, always-on instruction sets.
+- `crates/ai`: AI providers, usage and cost, always-on instruction sets. `crates/agent`: the browsing agent.
 - `crates/pages`: HTML for the start page, history, bookmarks, downloads, warnings and reader view.
 
 ## Build on Windows
 
-Needs Rust (rustup) and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (the `ucrt-x86_64` zip, unpacked into
-`%USERPROFILE%\.cargo\`). The plain rustup GNU toolchain builds exes that crash at start, because its dlltool has no
-assembler for the `windows` crates' raw-dylib imports.
+Needs [rustup](https://rustup.rs), [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261202 (the
+`ucrt-x86_64` zip, unpacked into `%USERPROFILE%\.cargo\` or named by `LLVM_MINGW`) and, for the installer,
+[Inno Setup 6](https://jrsoftware.org/isinfo.php). The versions that go into a build are pinned: the compiler in
+`rust-toolchain.toml`, the crates in `Cargo.lock`, which stays in the repository. The plain rustup GNU toolchain builds
+exes that crash at start (its dlltool has no assembler for the `windows` crates' raw-dylib imports), so builds target
+`x86_64-pc-windows-gnullvm`.
 
-```sh
-rustup target add x86_64-pc-windows-gnullvm
-. tools/env.sh          # Git Bash: puts llvm-mingw first and selects the gnullvm target
-cargo test --workspace
-cargo build --release   # target/x86_64-pc-windows-gnullvm/release/pelagic.exe + WebView2Loader.dll
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
-`build.rs` copies `WebView2Loader.dll` next to the exe and compiles `res/` (icon, manifest, version) with llvm-mingw's
-windres; ship both files. `powershell -File packaging/build.ps1` builds the release and
-`dist/PelagicRustPreviewSetup-<version>.exe` with Inno Setup 6. That installer uses its own AppId and folder ("Pelagic Rust
-Preview"), so it installs beside the Python Pelagic, and it never touches browser data.
+This fetches the pinned crates, builds the release, writes the third-party notices and makes
+`dist\PelagicProjectMantaSetup-<version>.exe` with its SHA-256. It stops if the icon, manifest, version information,
+WebView2 loader or any output is missing. `-SkipInstaller` stops after the exe; `-Offline` uses only what Cargo already
+has.
 
-To inspect a running build, start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and
-use `tools/cdp.ps1` (screenshots and JavaScript in any of its webviews).
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\smoke.ps1 -Exe target-me\x86_64-pc-windows-gnullvm\release\pelagic.exe
+```
+
+starts a built exe off screen with a throwaway profile and checks that it comes up.
+
+For development: `. tools/env.sh` (Git Bash; puts llvm-mingw first and selects the target), then
+`cargo test --workspace --locked`. To inspect a running build, start it with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and use `tools/cdp.ps1` (screenshots and
+JavaScript in any of its webviews).
+
+`.github/workflows/rust-windows.yml` does all of this on a clean Windows machine, then installs, starts and uninstalls
+the result. It publishes nothing.
+
+## The installer
+
+Installs for the current user as "Pelagic Project Manta" (folder and shortcut names can't hold the colon), beside the
+Python Pelagic, and never touches browser data. It keeps the earlier preview's AppId, so it upgrades "Pelagic Rust
+Preview" and replaces its shortcuts. It writes nothing for "Open with" itself; Settings → "Add Pelagic to Open with"
+does, and uninstalling removes it. It isn't code-signed, so Windows SmartScreen warns about it.
+
+## Releasing
+
+1. Set the version in `Cargo.toml` and `res/pelagic.rc` (the build stops if they differ) and finish `CHANGELOG.md`.
+2. Run `packaging\build.ps1`, then let the workflow pass: it is the clean-machine check.
+3. Install over the previous version on a test machine and check "Open with", Default apps and the shortcuts, and that
+   bookmarks and passwords are still there. Also try a machine without the WebView2 Runtime, installing beside the
+   Python Pelagic, and uninstalling; and go through the toolbar and a permission question with a screen reader.
+4. Run `packaging\release-info.ps1` to put that installer's name, size, link and SHA-256 on the website.
+5. Create the GitHub release `rust-v<version>` with exactly that file, then publish the website.

@@ -348,8 +348,8 @@ fn set_dark_site(app: &mut App, host: &str, off: bool) {
         list
     };
     let js = darkmode::set_off_js(&list);
-    for t in &app.tabs {
-        let _ = t.view.evaluate_script(&js);
+    for v in app.tabs.iter().filter_map(|t| t.view.as_ref()) {
+        let _ = v.evaluate_script(&js);
     }
     changed(app, &|_| false);
 }

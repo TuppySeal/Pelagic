@@ -32,7 +32,8 @@ pub fn clean_host(host: &str) -> Option<String> {
 }
 
 pub fn host_of(url: &str) -> Option<String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    // Pelagic's own pages have an address too, but there is no site to ask for a logo
+    if !(url.starts_with("http://") || url.starts_with("https://")) || crate::store::is_internal(url) {
         return None;
     }
     clean_host(&crate::intercept::host_of(url))
@@ -256,6 +257,8 @@ mod tests {
     fn hosts_are_safe_file_names() {
         assert_eq!(clean_host("WWW.Example.com"), Some("example.com".into()));
         assert_eq!(clean_host("localhost:8080"), Some("localhost_8080".into()));
+        assert_eq!(host_of("http://pelagic.localhost/start"), None);
+        assert!(host_of("http://localhost:8080/x").is_some());
         assert_eq!(clean_host("../etc"), None);
         assert_eq!(clean_host("a/b"), None);
         assert!(mime_of(b"\x89PNG....").is_some() && mime_of(b"<html>").is_none());

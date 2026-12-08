@@ -6,15 +6,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_run;
+mod apikeys;
 mod devtools;
+mod downloads;
 mod downloads_ui;
 mod favicons;
 mod features;
 mod intercept;
+mod limiter;
+mod netproxy;
 mod oauth;
+mod openas;
 mod pages_glue;
 mod panel;
+mod resources;
+mod rest;
 mod store;
+mod tabs;
 
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -32,6 +40,9 @@ use wry::{
     http::{Request, Response, header::CONTENT_TYPE},
 };
 
+/// What the app calls itself. (Its data folder, %LOCALAPPDATA%\Pelagic, keeps the short name.)
+pub const APP_NAME: &str = "Pelagic: Project Manta";
+
 const TOOLBAR_H: f64 = 76.0; // tab strip + toolbar
 const MARKS_H: f64 = 28.0; // bookmarks bar
 const INFOBAR_H: f64 = 36.0; // "Save password?" and similar bars
@@ -45,6 +56,7 @@ const PAGE_SCRIPT: &str = r#"
     if (c && s && k === 't') return 'reopen';
     if (c && s && k === 'o') return 'bookmarks';
     if (c && s && k === 'a') return 'panel';
+    if (c && s && k === 'l') return 'limiter';
     if (c && k === 't') return 'new_tab';
     if (c && k === 'w') return 'close';
     if (c && k === 'l') return 'address';
@@ -68,9 +80,8 @@ pub enum Ev {
     Ipc { tab: Option<u32>, origin: String, body: String },
     Title { tab: u32, title: String },
     Load { tab: u32, started: bool, url: String },
-    OpenTab { url: String, background: bool },
-    DownloadStarted { url: String, path: PathBuf },
-    DownloadDone { url: String, path: Option<PathBuf>, ok: bool },
+    /// A page (in tab `from`) asked for a new tab.
+    OpenTab { url: String, background: bool, from: u32 },
     /// A page tried to open a blocked domain: show the blocked page instead.
     ShowBlocked { tab: u32, url: String, domain: String },
     /// A link on the blocked page ("blocked-back" / "blocked-unblock").
@@ -81,6 +92,8 @@ pub enum Ev {
     ListsReady,
     /// IPC from the AI panel.
     PanelIpc { body: String },
+    /// IPC from the resource limiter panel.
+    LimiterIpc { body: String },
     /// The page text for an AI request arrived.
     AiPage { turn: u64, page: String },
     /// An AI reply (who, text) or an error, plus a usage line.
@@ -109,32 +122,67 @@ impl std::fmt::Debug for RunFn {
 
 pub struct Tab {
     pub id: u32,
-    pub view: WebView,
+    /// Its page; None while the tab is asleep (rest.rs).
+    pub view: Option<WebView>,
+    pub rest: rest::Rest,
     pub title: String,
     pub url: String,
     pub loading: bool,
+    /// How many pages it has started loading: tells a page from the one before it, even at the same address.
+    pub loads: u64,
     pub blocked: u32,
     pub zoom: f64,
     /// The page's address, shared with the request interceptor (for third-party checks).
     pub page_url: Arc<Mutex<String>>,
     /// What the blocked page stands for: (address, blocked domain).
     pub blocked_target: Option<(String, String)>,
+    /// The tab whose page opened this one.
+    pub came_from: Option<u32>,
+    /// A page has appeared in it.
+    pub shown: bool,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+impl Tab {
+    /// Opened for a link, and no page ever appeared: if a download starts here, the tab has nothing else to show.
+    pub fn only_for_download(&self) -> bool {
+        self.came_from.is_some() && !self.shown
+    }
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct DownloadItem {
+    /// Its own for good (downloads::new_id).
     pub id: u32,
+    /// The tab it started in.
+    pub tab: u32,
     pub url: String,
     pub path: String,
-    pub state: String, // "downloading" | "done" | "failed"
+    pub state: String, // see downloads::is_active
     pub started: f64,
+    /// Bytes so far, and in all (0: unknown).
+    pub received: u64,
+    pub total: u64,
+    /// Bytes per second while it runs.
+    pub speed: f64,
+    /// Why it failed or stopped.
+    pub error: String,
+    /// While "confirm": the engine's handle for the user's answer.
+    #[serde(skip)]
+    pub hold: Option<u64>,
+    /// When the byte count was last taken, and what it was.
+    #[serde(skip)]
+    pub sampled: Option<(std::time::Instant, u64)>,
 }
 
 pub struct App {
     window: Window,
     chrome: WebView,
     tabs: Vec<Tab>,
+    /// Closed tabs kept alive, out of sight, until their downloads finish.
+    parked: Vec<Tab>,
     active: usize,
+    /// Tabs picked besides the active one, to close together (tabs.rs).
+    marked: std::collections::HashSet<u32>,
     next_id: u32,
     pub store: Arc<Mutex<Store>>,
     pub downloads: Arc<Mutex<Vec<DownloadItem>>>,
@@ -146,17 +194,26 @@ pub struct App {
     panel: Option<WebView>,
     panel_open: bool,
     panel_state: panel::PanelState,
+    limiter: limiter::Limiter,
+    /// The window is minimized: nothing of it can be seen.
+    minimized: bool,
+    /// Whether the window is being used at all (rest.rs).
+    idle: rest::Idle,
     api_keys: panel::ApiKeys,
     agent: Option<agent::Agent>,
     agent_run: u64,
     agent_provider: Option<(ai::Provider, String, Arc<ai::Meter>)>,
-    pending_confirm: Option<(agent::TabId, agent::Step)>,
+    pending_confirm: Option<agent_run::Pending>,
     pub features: features::Features,
     /// Downloads shown as a bubble, a separate window or a tab (downloads_ui.rs).
     overlay: Option<WebView>,
     downloads_window: Option<downloads_ui::DownloadsWindow>,
     want_downloads_window: bool,
     infobar_open: std::cell::Cell<bool>,
+    /// Which bar that is.
+    infobar_id: std::cell::RefCell<String>,
+    /// Closing was held back once because something couldn't be saved.
+    warned_unsaved: bool,
 }
 
 fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
@@ -204,25 +261,14 @@ fn below_infobar(mut r: Rect, infobar: bool, window: &Window) -> Rect {
     r
 }
 
-fn unique_download_path(dir: &PathBuf, url: &str, suggested: &PathBuf) -> PathBuf {
-    let mut name = suggested.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    if name.is_empty() {
-        name = url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+/// Where downloads are saved. Test runs may name another folder (PELAGIC_TEST_DOWNLOADS) to leave the user's alone.
+fn downloads_dir() -> PathBuf {
+    if test_offscreen()
+        && let Some(dir) = std::env::var_os("PELAGIC_TEST_DOWNLOADS").filter(|d| !d.is_empty())
+    {
+        return PathBuf::from(dir);
     }
-    let name = urlencoding::decode(&name).map(|c| c.to_string()).unwrap_or(name);
-    let name: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
-    let name = if name.trim().is_empty() { "download".to_string() } else { name };
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-        _ => (name.clone(), String::new()),
-    };
-    let mut p = dir.join(&name);
-    let mut n = 1;
-    while p.exists() {
-        p = dir.join(format!("{stem} ({n}){ext}"));
-        n += 1;
-    }
-    p
+    dirs::download_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 impl App {
@@ -237,43 +283,67 @@ impl App {
     }
 
     fn new_tab(&mut self, url: Option<String>, background: bool) {
+        self.open_tab(url, background);
+    }
+
+    /// Opens a tab and returns its id (None if the web engine couldn't make one).
+    fn open_tab(&mut self, url: Option<String>, background: bool) -> Option<u32> {
+        let blank = url.is_none();
         let url = url.unwrap_or_else(|| format!("{INTERNAL_PREFIX}start"));
         let id = self.next_id;
         self.next_id += 1;
-        let p = self.proxy.clone();
-        let (p1, p2, p3, p4, p5, p6, p7) = (p.clone(), p.clone(), p.clone(), p.clone(), p.clone(), p.clone(), p.clone());
         let page_url = Arc::new(Mutex::new(String::new()));
+        let view = self.build_view(id, &url, !background || self.tabs.is_empty(), page_url.clone())?;
+        self.tabs.push(Tab { id, view: Some(view), rest: Default::default(), title: String::new(), url: url.clone(),
+                             loading: true, loads: 0, blocked: 0, zoom: 1.0, page_url, blocked_target: None, came_from: None,
+                             shown: false });
+        if !background || self.tabs.len() == 1 {
+            self.select(self.tabs.len() - 1);
+        }
+        self.render();
+        if blank && !background {
+            self.focus_address(true); // an empty tab: type straight into the address bar
+        }
+        Some(id)
+    }
+
+    /// Makes the web view that shows tab `id`'s page: for a new tab, or one waking from sleep.
+    pub(crate) fn build_view(&mut self, id: u32, url: &str, visible: bool, page_url: Arc<Mutex<String>>) -> Option<WebView> {
+        let p = self.proxy.clone();
+        let (p1, p2, p3, p4, p6, p7) = (p.clone(), p.clone(), p.clone(), p.clone(), p.clone(), p.clone());
         let filters = self.filters.clone();
         let store = self.store.clone();
         let downloads = self.downloads.clone();
-        let dl_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
         let extra_scripts = self.features_init_scripts();
-        let perm = features::platform::permission_check(self);
-        let dl_check = features::platform::download_check(self);
-        let google = features::passwords::google_download_check(self);
-        let google_page = page_url.clone();
-        let google_dir = self.store.lock().unwrap().root.clone();
-        let ui = self.ui();
+        let permissions = features::platform::perms::watch_for(self, id, page_url.clone());
+        let intake = downloads::Intake {
+            tab: id,
+            dir: downloads_dir(),
+            list: self.downloads.clone(),
+            store: self.store.clone(),
+            refused: features::platform::download_check(self),
+            google: features::passwords::google_download_check(self),
+            google_dir: self.store.lock().unwrap().root.clone(),
+            page_url: page_url.clone(),
+            expected: Default::default(),
+            ui: self.ui(),
+        };
         let ui_oauth = self.ui();
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
-        let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.panel_open), self.infobar_open.get(), &self.window);
+        let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.side_open()), self.infobar_open.get(), &self.window);
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.context);
         for js in extra_scripts {
             builder = builder.with_initialization_script(js);
         }
-        let perm_url = page_url.clone();
-        let view = builder
-            .with_permission_handler(move |kind| {
-                let page = perm_url.lock().map(|p| p.clone()).unwrap_or_default();
-                perm(id, &page, kind)
-            })
-            .with_url(&url)
+        let builder = builder
+            .with_url(url)
             .with_bounds(bounds)
-            .with_visible(!background || self.tabs.is_empty())
+            .with_visible(visible)
             .with_devtools(true)
             .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
+            .with_initialization_script_for_main_only(rest::TYPED_SCRIPT, false)
             .with_custom_protocol("pelagic".into(), move |_id, req: Request<Vec<u8>>| {
                 pages_glue::serve(&store, &downloads, &req)
             })
@@ -313,38 +383,16 @@ impl App {
                 let _ = p3.send_event(Ev::Load { tab: id, started: matches!(ev, PageLoadEvent::Started), url });
             })
             .with_new_window_req_handler(move |url, _features| {
-                let _ = p4.send_event(Ev::OpenTab { url, background: false });
+                let _ = p4.send_event(Ev::OpenTab { url, background: false, from: id });
                 NewWindowResponse::Deny
-            })
-            .with_download_started_handler(move |url, path| {
-                // downloads from sites on the unsafe-site lists are refused
-                if let Some(why) = dl_check(&url) {
-                    ui.run(move |app| app.show_infobar("unsafe-download", &why, &[("", "OK")]));
-                    return false;
-                }
-                // Google Password Manager's export, asked for from the passwords page: import it, never keep it
-                let page = google_page.lock().map(|p| p.clone()).unwrap_or_default();
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                if google.take(&intercept::host_of(&page), &name) {
-                    let tmp = google_dir.join(format!("google-import-{}.csv", std::process::id()));
-                    *path = tmp.clone();
-                    ui.run(move |app| features::passwords::google_download_started(app, tmp));
-                    return true;
-                }
-                let target = unique_download_path(&dl_dir, &url, path);
-                *path = target.clone();
-                let _ = p5.send_event(Ev::DownloadStarted { url, path: target });
-                true
-            })
-            .with_download_completed_handler(move |url, path, ok| {
-                let _ = p.send_event(Ev::DownloadDone { url, path, ok });
-            })
-            .build_as_child(&self.window);
-        let view = match view {
+            });
+        let (builder, intake) = downloads::connect(builder, intake);
+        let (builder, permissions) = features::platform::perms::connect(builder, permissions);
+        let view = match builder.build_as_child(&self.window) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("could not open a tab: {e}");
-                return;
+                return None;
             }
         };
         if let Err(e) = intercept::install(&view, self.filters.clone(), page_url.clone(), move || {
@@ -352,12 +400,36 @@ impl App {
         }) {
             eprintln!("ad blocking is unavailable in this tab: {e}");
         }
-        self.tabs.push(Tab { id, view, title: String::new(), url: url.clone(), loading: true, blocked: 0, zoom: 1.0,
-                             page_url, blocked_target: None });
-        if !background || self.tabs.len() == 1 {
-            self.select(self.tabs.len() - 1);
+        if let Some(intake) = intake
+            && let Err(e) = downloads::engine::watch(&view, intake)
+        {
+            eprintln!("downloads may not be listed or may not finish in this tab: {e}");
         }
-        self.render();
+        if let Some(watch) = permissions
+            && let Err(e) = features::platform::perms::engine::watch(&view, watch)
+        {
+            eprintln!("this tab's permission requests aren't handled by Pelagic: {e}");
+        }
+        features::platform::perms::first_view(self, &view);
+        #[cfg(windows)]
+        if let Err(e) = watch_pane_key(&view, self.ui()) {
+            eprintln!("F6 won't leave this tab's page for the toolbar: {e}");
+        }
+        self.slow_new_view(&view);
+        Some(view)
+    }
+
+    /// F6 from a page: the keyboard goes to the question or notice in the toolbar if there is one, else to the
+    /// address bar.
+    fn focus_toolbar(&self) {
+        let _ = self.chrome.focus();
+        let _ = self.chrome.evaluate_script("window.focusToolbar && window.focusToolbar()");
+    }
+
+    /// Puts the cursor in the address bar with its text selected (`empty`: cleared, for a new tab).
+    fn focus_address(&self, empty: bool) {
+        let _ = self.chrome.focus();
+        let _ = self.chrome.evaluate_script(&format!("window.focusAddress && window.focusAddress({empty})"));
     }
 
     fn index_of(&self, id: u32) -> Option<usize> {
@@ -368,12 +440,24 @@ impl App {
         if i >= self.tabs.len() {
             return;
         }
-        self.active = i;
-        for (n, t) in self.tabs.iter().enumerate() {
-            let _ = t.view.set_visible(n == i);
+        if i != self.active {
+            self.marked.clear(); // moving to another tab ends a selection
         }
-        let _ = self.tabs[i].view.focus();
+        self.active = i;
+        self.wake(i);
+        for (n, t) in self.tabs.iter().enumerate() {
+            if n != i && let Some(v) = &t.view {
+                let _ = v.set_visible(false);
+            }
+        }
+        if !self.minimized {
+            self.show_tab(i);
+        }
+        if let Some(v) = &self.tabs[i].view {
+            let _ = v.focus();
+        }
         self.render();
+        features::platform::perms::refresh(self); // a permission question belongs to the tab that asked
     }
 
     fn close(&mut self, i: usize) {
@@ -381,16 +465,31 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(i);
-        if !is_internal(&tab.url) {
-            self.closed.push(tab.url.clone());
-        }
-        drop(tab);
+        // closing a tab beside the one on screen leaves the selection; closing that one ends it
+        let mut keep = if i == self.active { Default::default() } else { std::mem::take(&mut self.marked) };
+        keep.remove(&tab.id);
+        self.retire(tab);
         if self.tabs.is_empty() {
             self.new_tab(None, false);
             return;
         }
         let next = if self.active > i || self.active >= self.tabs.len() { self.active.saturating_sub(1) } else { self.active };
         self.select(next.min(self.tabs.len() - 1));
+        self.marked = keep;
+        self.render();
+    }
+
+    /// A tab that has left the strip: remembered for "reopen closed tab", then dropped, or parked while it downloads.
+    fn retire(&mut self, tab: Tab) {
+        features::platform::perms::tab_gone(self, tab.id);
+        let downloading = self.tab_is_downloading(tab.id);
+        // (a tab that only ever fetched a file isn't worth reopening: that would download it again)
+        if !is_internal(&tab.url) && !(downloading && tab.only_for_download()) {
+            self.closed.push(tab.url.clone());
+        }
+        if downloading {
+            self.park(tab);
+        }
     }
 
     fn current(&self) -> Option<&Tab> {
@@ -407,19 +506,27 @@ impl App {
     fn layout_content(&self) {
         let bar = self.bar_visible();
         let ib = self.infobar_open.get();
-        let r = below_infobar(content_rect(&self.window, bar, self.panel_open), ib, &self.window);
-        for t in &self.tabs {
-            let _ = t.view.set_bounds(r);
+        let r = below_infobar(content_rect(&self.window, bar, self.side_open()), ib, &self.window);
+        for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
+            let _ = v.set_bounds(r);
         }
+        let side = below_infobar(panel_rect(&self.window, bar), ib, &self.window);
         if let Some(p) = &self.panel {
-            let _ = p.set_bounds(below_infobar(panel_rect(&self.window, bar), ib, &self.window));
+            let _ = p.set_bounds(side);
             let _ = p.set_visible(self.panel_open);
+            resources::set_low_memory(p, !self.panel_open); // closed, it only keeps the conversation
+        }
+        if let Some(l) = &self.limiter.view {
+            let _ = l.set_bounds(side);
         }
     }
 
     /// Shows or hides the AI panel (made the first time it's opened).
     fn toggle_panel(&mut self) {
         self.panel_open = !self.panel_open;
+        if self.panel_open {
+            self.limiter.view = None; // one panel at a time
+        }
         if self.panel_open && self.panel.is_none() {
             let p = self.proxy.clone();
             let bounds = panel_rect(&self.window, self.bar_visible());
@@ -453,6 +560,7 @@ impl App {
         let url = cur.map(|t| t.url.clone()).unwrap_or_default();
         let web = url.starts_with("http://") || url.starts_with("https://");
         let groups = &self.features.platform.groups;
+        let selected = self.selected_tabs();
         let state = json!({
             "tabs": self.tabs.iter().enumerate().map(|(n, t)| {
                 let g = groups.of(t.id);
@@ -462,6 +570,8 @@ impl App {
                     "url": display_url(&t.url),
                     "loading": t.loading,
                     "active": n == self.active,
+                    "asleep": t.view.is_none(),
+                    "selected": selected.contains(&t.id),
                     "group": self.features_tab_group(t.id),
                     "groupId": g.map(|g| g.id.clone()),
                     "groupName": g.map(|g| g.name.clone()),
@@ -479,26 +589,35 @@ impl App {
             "canBookmark": web && !is_internal(&url),
             "bookmarked": store.is_bookmarked(&url),
             "blocked": cur.map(|t| t.blocked).unwrap_or(0),
+            "downloadsWaiting": self.downloads.lock().map(|d| d.iter().filter(|i| i.state == "confirm").count()).unwrap_or(0),
+            "limited": limiter::Limits::read(&store).any(),
             "barVisible": store.get_bool("bookmarks_bar", true),
             "bookmarks": store.bookmarks.iter().filter(|b| b.folder.is_none()).take(40)
                 .map(|b| json!({"url": b.url, "title": b.title, "icon": favicons::data_uri(&store.root, &b.url)}))
                 .collect::<Vec<_>>(),
         });
-        let title = cur.map(|t| if t.title.is_empty() { "Pelagic".to_string() } else { format!("{} - Pelagic", t.title) });
+        let title = cur.map(|t| if t.title.is_empty() { APP_NAME.to_string() } else { format!("{} - {APP_NAME}", t.title) });
         drop(store);
-        self.window.set_title(&title.unwrap_or_else(|| "Pelagic".into()));
+        self.window.set_title(&title.unwrap_or_else(|| APP_NAME.into()));
         let _ = self.chrome.evaluate_script(&format!("window.render && window.render({state})"));
     }
 
     fn navigate_current(&mut self, url: &str) {
-        if let Some(t) = self.tabs.get(self.active) {
-            let _ = t.view.load_url(url);
-            let _ = t.view.focus();
+        if let Some(v) = self.current().and_then(|t| t.view.as_ref()) {
+            let _ = v.load_url(url);
+            let _ = v.focus();
         }
     }
 
+    /// The web view of the tab on screen (it is never asleep).
+    fn current_view(&self) -> Option<&WebView> {
+        self.current().and_then(|t| t.view.as_ref())
+    }
+
+    /// Opens something the user asked for: an address, words to search for, or a file's path. (The AI agent and
+    /// automations use `to_url`, which never turns text into a path on this computer.)
     fn open(&mut self, text: &str, new_tab: bool) {
-        let url = to_url(&self.store.lock().unwrap(), text);
+        let url = openas::file_url(text).unwrap_or_else(|| to_url(&self.store.lock().unwrap(), text));
         if new_tab {
             self.new_tab(Some(url), false);
         } else {
@@ -506,22 +625,31 @@ impl App {
         }
     }
 
+    /// Files and links passed on by another launch of Pelagic (openas.rs): open them and come to the front.
+    pub(crate) fn open_forwarded(&mut self, targets: Vec<String>) {
+        for t in &targets {
+            self.open(t, true);
+        }
+        if !test_offscreen() {
+            self.window.set_minimized(false);
+            self.window.set_focus();
+        }
+    }
+
     fn run_key(&mut self, key: &str) {
         match key {
             "new_tab" => self.new_tab(None, false),
+            "close" if self.selected_tabs().len() > 1 => self.close_selected(),
             "close" => self.close(self.active),
             "reopen" => {
                 if let Some(u) = self.closed.pop() {
                     self.new_tab(Some(u), false);
                 }
             }
-            "address" => {
-                let _ = self.chrome.focus();
-                let _ = self.chrome.evaluate_script("window.focusAddress && window.focusAddress()");
-            }
+            "address" => self.focus_address(false),
             "reload" => {
-                if let Some(t) = self.current() {
-                    let _ = t.view.reload();
+                if let Some(v) = self.current_view() {
+                    let _ = v.reload();
                 }
             }
             "back" => self.script_current("history.back()"),
@@ -533,18 +661,22 @@ impl App {
             "next_tab" => self.select((self.active + 1) % self.tabs.len().max(1)),
             "prev_tab" => self.select((self.active + self.tabs.len().max(1) - 1) % self.tabs.len().max(1)),
             "panel" => self.toggle_panel(),
+            "limiter" => self.toggle_limiter(),
             "print" => {
-                if let Some(t) = self.current() {
-                    let _ = t.view.print();
+                if let Some(v) = self.current_view() {
+                    let _ = v.print();
                 }
             }
-            "fullscreen" => {
+            "fullscreen" if !test_offscreen() => { // full screen would move a test window onto a monitor
                 let full = self.window.fullscreen().is_some();
                 self.window.set_fullscreen(if full { None } else { Some(tao::window::Fullscreen::Borderless(None)) });
             }
             "devtools" => {
-                if let Some(t) = self.current() {
-                    t.view.open_devtools();
+                if let Some(t) = self.tabs.get_mut(self.active)
+                    && let Some(v) = &t.view
+                {
+                    v.open_devtools();
+                    t.rest.devtools = true;
                 }
             }
             "zoom_in" | "zoom_out" | "zoom_reset" => {
@@ -554,7 +686,9 @@ impl App {
                         "zoom_out" => (t.zoom - 0.1).max(0.3),
                         _ => 1.0,
                     };
-                    let _ = t.view.zoom(t.zoom);
+                    if let Some(v) = &t.view {
+                        let _ = v.zoom(t.zoom);
+                    }
                 }
             }
             _ => {}
@@ -562,8 +696,8 @@ impl App {
     }
 
     fn script_current(&self, js: &str) {
-        if let Some(t) = self.current() {
-            let _ = t.view.evaluate_script(js);
+        if let Some(v) = self.current_view() {
+            let _ = v.evaluate_script(js);
         }
     }
 
@@ -583,7 +717,7 @@ impl App {
         /// the page behind the menu (child webviews can't be see-through), and goes back on "popup_close".
         fn open_popup(app: &mut App, data: Value) {
             let ib = app.infobar_open.get();
-            let r = below_infobar(content_rect(&app.window, app.bar_visible(), app.panel_open), ib, &app.window);
+            let r = below_infobar(content_rect(&app.window, app.bar_visible(), app.side_open()), ib, &app.window);
             let scale = app.window.scale_factor();
             let (pos, size) = (r.position.to_logical::<f64>(scale), r.size.to_logical::<f64>(scale));
             let bx = json!({"x": pos.x, "y": pos.y, "w": size.width, "h": size.height});
@@ -608,8 +742,8 @@ impl App {
                                                             json!({"shot": shot, "box": bx, "data": data})));
             };
             let ui = app.ui();
-            match app.tabs.get(app.active) {
-                Some(t) => devtools::call(&t.view, "Page.captureScreenshot", &json!({"format": "jpeg", "quality": 80}),
+            match app.current_view() {
+                Some(v) => devtools::call(v, "Page.captureScreenshot", &json!({"format": "jpeg", "quality": 80}),
                                           move |r| {
                     let shot = r.ok().and_then(|j| serde_json::from_str::<Value>(&j).ok())
                         .and_then(|v| v["data"].as_str().map(String::from));
@@ -621,13 +755,26 @@ impl App {
         let cmd = msg["cmd"].as_str().unwrap_or("");
         let id = msg["id"].as_u64().map(|v| v as u32);
         match cmd {
-            "ready" => self.render(),
+            "ready" => {
+                self.render();
+                // the first tab was made before the toolbar could take the cursor
+                if self.current().is_some_and(|t| is_internal(&t.url) && display_url(&t.url).is_empty()) {
+                    self.focus_address(true);
+                }
+            }
             "new_tab" => self.new_tab(None, false),
             "select" => {
                 if let Some(i) = id.and_then(|id| self.index_of(id)) {
+                    self.marked.clear(); // a plain click ends a selection
                     self.select(i);
                 }
             }
+            "tab_mark" => id.into_iter().for_each(|id| self.tab_mark(id)),
+            "tab_mark_run" => id.into_iter().for_each(|id| self.tab_mark_run(id)),
+            "tab_unmark" => self.tab_unmark(),
+            "close_selected" => self.close_selected(),
+            "close_others" => id.into_iter().for_each(|id| self.close_others(id)),
+            "close_right" => id.into_iter().for_each(|id| self.close_to_the_right(id)),
             "close" => {
                 if let Some(i) = id.and_then(|id| self.index_of(id)) {
                     self.close(i);
@@ -641,7 +788,12 @@ impl App {
                 let url = msg["url"].as_str().unwrap_or("").to_string();
                 self.open(&url, msg["newTab"].as_bool().unwrap_or(false));
             }
-            "back" | "forward" | "reload" | "bookmark" | "panel" => self.run_key(cmd),
+            "back" | "forward" | "reload" | "bookmark" | "panel" | "limiter" => self.run_key(cmd),
+            "sleep_tab" => {
+                if let Some(Err(why)) = id.map(|id| self.sleep_tab(id, rest::Asked::ByUser)) {
+                    self.show_infobar("stays-awake", &format!("That tab stays awake: {why}."), &[("", "OK")]);
+                }
+            }
             "home" => {
                 let home = self.home_url();
                 self.navigate_current(&home);
@@ -652,8 +804,8 @@ impl App {
                 let _ = self.chrome.evaluate_script(&format!("window.suggestions({})", json!(items)));
             }
             "focus_page" => {
-                if let Some(t) = self.current() {
-                    let _ = t.view.focus();
+                if let Some(v) = self.current_view() {
+                    let _ = v.focus();
                 }
             }
             c if c.starts_with("group_") || c == "ungroup_tabs" => {
@@ -732,6 +884,10 @@ impl App {
             self.hide_overlay();
             return;
         }
+        if cmd == "typed" {
+            self.page_was_typed_in(tab);
+            return;
+        }
         if !is_internal(origin) {
             self.features_page_message(tab, origin, msg);
             return; // only Pelagic's own pages can do more
@@ -788,6 +944,7 @@ impl App {
     /// Shows a bar under the toolbar (e.g. "Save password?") with buttons; a press calls features::infobar(id, cmd).
     /// `buttons` are (cmd, label) pairs. Call hide_infobar(id) to take it away.
     pub fn show_infobar(&self, id: &str, text: &str, buttons: &[(&str, &str)]) {
+        *self.infobar_id.borrow_mut() = id.to_string();
         let b: Vec<Value> = buttons.iter().map(|(c, l)| json!({"cmd": c, "label": l})).collect();
         let _ = self.chrome.evaluate_script(&format!("window.infobar && window.infobar({})",
                                                      json!({"id": id, "text": text, "buttons": b})));
@@ -798,9 +955,21 @@ impl App {
     }
 
     pub fn hide_infobar(&self, id: &str) {
+        {
+            let mut showing = self.infobar_id.borrow_mut();
+            if !showing.is_empty() && *showing != id {
+                return; // a later bar took its place: that one stays
+            }
+            showing.clear();
+        }
         let _ = self.chrome.evaluate_script(&format!("window.infobar && window.infobar({})", json!({"id": id, "hide": true})));
         self.infobar_open.set(false);
         self.layout();
+    }
+
+    /// The id of the info bar on screen ("" when there is none).
+    pub fn infobar_showing(&self) -> String {
+        self.infobar_id.borrow().clone()
     }
 
     /// The tab currently shown, and its id.
@@ -810,7 +979,7 @@ impl App {
 
     /// The webview of a tab, by id (for features that run scripts in pages).
     pub fn tab_webview(&self, tab: u32) -> Option<&WebView> {
-        self.tabs.iter().find(|t| t.id == tab).map(|t| &t.view)
+        self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.view.as_ref())
     }
 
     /// The URL a tab is showing.
@@ -864,18 +1033,57 @@ impl App {
         }
     }
 
-    pub fn push_to_tab(&self, tab: u32, js: &str) {
-        if let Some(i) = self.index_of(tab) {
-            let _ = self.tabs[i].view.evaluate_script(js);
+    fn push_page(&self, tab: u32, url: &str) {
+        if let Some(v) = self.tab_webview(tab) {
+            let _ = v.load_url(url);
         }
+    }
+
+    pub fn push_to_tab(&self, tab: u32, js: &str) {
+        if let Some(v) = self.tab_webview(tab) {
+            let _ = v.evaluate_script(js);
+        }
+    }
+
+    /// Writes what is waiting to be written, and says if something couldn't be saved or loaded.
+    fn save_tick(&mut self) {
+        let (problems, stuck) = {
+            let Ok(mut store) = self.store.lock() else { return };
+            store.autosave();
+            (store.take_problems(), store.stuck())
+        };
+        if !stuck {
+            self.warned_unsaved = false; // all well again: closing should warn anew if saving fails another time
+        }
+        if !problems.is_empty() {
+            self.show_infobar("saving", &problems.join(" "), &[("", "OK")]);
+        }
+    }
+
+    /// The window is being closed: false to stay open, because changes couldn't be saved and the user hasn't been
+    /// told yet.
+    fn saved_for_exit(&mut self) -> bool {
+        let unsaved = {
+            let Ok(mut store) = self.store.lock() else { return true };
+            store.flush();
+            store.take_problems();
+            store.unsaved()
+        };
+        if unsaved.is_empty() || std::mem::replace(&mut self.warned_unsaved, true) {
+            return true;
+        }
+        let text = format!("Pelagic couldn't save your {}. Close the window again to quit without saving.", unsaved.join(" and "));
+        self.show_infobar("saving", &text, &[("", "OK")]);
+        false
     }
 
     /// Re-render any open internal page with this name (e.g. downloads as they progress).
     fn refresh_internal(&self, name: &str) {
         let target = format!("{INTERNAL_PREFIX}{name}");
         for t in &self.tabs {
-            if t.url.starts_with(&target) && !t.loading {
-                let _ = t.view.reload();
+            // (a sleeping page is drawn afresh when it wakes)
+            if t.url.starts_with(&target) && !t.loading && let Some(v) = &t.view {
+                let _ = v.reload();
             }
         }
     }
@@ -901,13 +1109,17 @@ impl App {
                 if let Some(i) = self.index_of(tab) {
                     let t = &mut self.tabs[i];
                     t.loading = started;
+                    t.shown |= started && url != "about:blank";
                     t.url = url.clone();
                     if let Ok(mut p) = t.page_url.lock() {
                         *p = url.clone();
                     }
                     if started {
+                        t.loads += 1;
                         t.blocked = 0;
-                    } else {
+                        t.rest.typed = false; // a new page: nothing typed into it yet
+                    } else if !std::mem::take(&mut t.rest.quiet_load) {
+                        // (loading again after sleep is not a new visit)
                         let title = t.title.clone();
                         self.store.lock().unwrap().add_history(&url, &title);
                     }
@@ -918,12 +1130,24 @@ impl App {
                     self.render();
                 }
             }
-            Ev::OpenTab { url, background } => self.new_tab(Some(url), background),
-            Ev::Tick => self.features_tick(),
+            Ev::OpenTab { url, background, from } => {
+                if let Some(id) = self.open_tab(Some(url), background)
+                    && let Some(i) = self.index_of(id)
+                {
+                    self.tabs[i].came_from = Some(from);
+                }
+            }
+            Ev::Tick => {
+                self.save_tick();
+                self.downloads_tick();
+                self.rest_tick();
+                self.limiter_tick();
+                self.features_tick();
+            }
             Ev::Run(f) => (f.0)(self),
             Ev::Redirect { tab, url } => {
-                if let Some(i) = self.index_of(tab) {
-                    let _ = self.tabs[i].view.load_url(&url);
+                if let Some(v) = self.tab_webview(tab) {
+                    let _ = v.load_url(&url);
                 }
             }
             Ev::ShowBlocked { tab, url, domain } => {
@@ -932,7 +1156,7 @@ impl App {
                     let page = format!("{INTERNAL_PREFIX}blocked?host={}&domain={}", urlencoding::encode(&host),
                                        urlencoding::encode(&domain));
                     self.tabs[i].blocked_target = Some((url, domain));
-                    let _ = self.tabs[i].view.load_url(&page);
+                    self.push_page(tab, &page);
                 }
             }
             Ev::BlockedAction { tab, action } => {
@@ -941,11 +1165,10 @@ impl App {
                 if action == "blocked-unblock" {
                     if let Some((url, domain)) = target {
                         self.unblock_domain(&domain);
-                        let _ = self.tabs[i].view.load_url(&url);
+                        self.push_page(tab, &url);
                     }
                 } else {
-                    let _ = self.tabs[i].view.evaluate_script(
-                        "history.length > 1 ? history.back() : location.replace('http://pelagic.localhost/start')");
+                    self.push_to_tab(tab, "history.length > 1 ? history.back() : location.replace('http://pelagic.localhost/start')");
                 }
             }
             Ev::BlockedCount { tab } => {
@@ -962,6 +1185,11 @@ impl App {
                     self.on_panel_ipc(&msg);
                 }
             }
+            Ev::LimiterIpc { body } => {
+                if let Ok(msg) = serde_json::from_str::<Value>(&body) {
+                    self.on_limiter_ipc(&msg);
+                }
+            }
             Ev::AiPage { turn, page } => self.ai_page(turn, page),
             Ev::AiDone { turn, result, usage } => self.ai_done(turn, result, usage),
             Ev::Agent { run, ev } => self.on_agent_ev(run, ev),
@@ -970,40 +1198,22 @@ impl App {
                     self.agent_type(tab, text, plain, paste_js, format, submit, field);
                 }
             }
-            Ev::DownloadStarted { url, path } => {
-                {
-                    let mut d = self.downloads.lock().unwrap();
-                    let id = d.len() as u32 + 1;
-                    d.push(DownloadItem { id, url, path: path.to_string_lossy().into(), state: "downloading".into(), started: store::now() });
-                }
-                self.show_downloads(true);
-            }
-            Ev::DownloadDone { url, path, ok } => {
-                if features::passwords::google_download_done(self, path.as_deref(), ok) {
-                    return;
-                }
-                {
-                    let mut d = self.downloads.lock().unwrap();
-                    if let Some(item) = d.iter_mut().rev().find(|i| i.url == url && i.state == "downloading") {
-                        item.state = if ok { "done".into() } else { "failed".into() };
-                        if let Some(p) = path {
-                            item.path = p.to_string_lossy().into();
-                        }
-                    }
-                }
-                self.refresh_internal("downloads");
-                self.refresh_downloads_views();
-            }
         }
     }
 }
 
 fn main() -> wry::Result<()> {
+    // files and addresses to open ("Open with" passes them here)
+    let targets: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-'))
+        .map(|a| openas::launch_target(&a)).collect();
+    if !targets.is_empty() && openas::forward(&store::data_dir(), &targets) {
+        return Ok(()); // Pelagic is already running: it has them now
+    }
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let store = Store::open(store::data_dir());
     let root = store.root.clone();
-    apply_proxy(&store);
+    netproxy::apply(&store.get("proxy")); // before any other thread or web view: it changes the environment
     let lists = netfilter::FilterLists::new(root.join("adblock"));
     lists.load(false);
     let blocklists = netfilter::Lists::new(root.join("blocklists"));
@@ -1013,18 +1223,13 @@ fn main() -> wry::Result<()> {
     });
     // PELAGIC_TEST_OFFSCREEN=1 (automated tests): the window renders far off screen, out of the taskbar and without
     // taking focus, so test runs never pop up on the user's desktop
-    let offscreen = std::env::var("PELAGIC_TEST_OFFSCREEN").is_ok_and(|v| !v.is_empty() && v != "0");
+    let offscreen = test_offscreen();
     let mut wb = WindowBuilder::new()
-        .with_title("Pelagic")
+        .with_title(APP_NAME)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0));
     if offscreen {
-        wb = wb.with_position(LogicalPosition::new(-32000.0, -32000.0)).with_focused(false);
-        #[cfg(windows)]
-        {
-            use tao::platform::windows::WindowBuilderExtWindows;
-            wb = wb.with_skip_taskbar(true);
-        }
+        wb = hidden_for_tests(wb);
     }
     #[cfg(windows)]
     {
@@ -1034,6 +1239,9 @@ fn main() -> wry::Result<()> {
         }
     }
     let window = wb.build(&event_loop).expect("window");
+    if offscreen {
+        show_off_screen(&window);
+    }
     let mut context = WebContext::new(Some(root.join("webview")));
     let bar = store.get_bool("bookmarks_bar", true);
     let pc = proxy.clone();
@@ -1049,7 +1257,9 @@ fn main() -> wry::Result<()> {
         window,
         chrome,
         tabs: vec![],
+        parked: vec![],
         active: 0,
+        marked: Default::default(),
         next_id: 1,
         store: store.clone(),
         downloads: Arc::new(Mutex::new(vec![])),
@@ -1065,6 +1275,9 @@ fn main() -> wry::Result<()> {
         panel: None,
         panel_open: false,
         panel_state: Default::default(),
+        limiter: Default::default(),
+        minimized: false,
+        idle: Default::default(),
         api_keys: Default::default(),
         agent: None,
         agent_run: 0,
@@ -1075,18 +1288,26 @@ fn main() -> wry::Result<()> {
         downloads_window: None,
         want_downloads_window: false,
         infobar_open: std::cell::Cell::new(false),
+        infobar_id: Default::default(),
+        warned_unsaved: false,
     };
     app.refresh_domains();
     load_api_keys(&app.api_keys, &root);
-    let urls: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
-    if urls.is_empty() {
+    app.limiter_start(); // before any page: the processor cap must be in place when their processes start
+    if targets.is_empty() {
         app.new_tab(None, false);
     } else {
-        for u in urls {
-            app.open(&u, true);
+        for t in targets {
+            app.open(&t, true);
         }
     }
+    let only_one = openas::listen(&root, app.ui());
+    #[cfg(windows)]
+    openas::windows_apps::rename_old_entries();
     app.features_start();
+    if only_one {
+        features::passwords::remove_leftover_exports(&mut app);
+    }
     app.prefetch_favicons();
     let ticker = app.proxy.clone();
     std::thread::spawn(move || {
@@ -1099,14 +1320,24 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { window_id, event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. }
-                if window_id == app.main_window_id() => app.layout(),
+                if window_id == app.main_window_id() => {
+                    app.check_minimized();
+                    app.layout();
+                }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.main_window_id() => {
+                app.check_minimized();
+                app.settle_tick(); // back in use: everything at once, not at the next tick
+            }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.main_window_id() => {
                 app.close_side_window(window_id);
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                app.features_exit();
-                app.store.lock().unwrap().flush();
-                *control_flow = ControlFlow::Exit;
+                if app.saved_for_exit() {
+                    app.limiter_exit();
+                    app.features_exit();
+                    app.store.lock().unwrap().flush();
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(ev) => {
                 app.handle(ev);
@@ -1119,11 +1350,82 @@ fn main() -> wry::Result<()> {
     });
 }
 
+/// F6 on a page moves the keyboard to the toolbar. It is taken from the engine's own key events, not from the page
+/// script that forwards the other shortcuts: a page can send what that script sends, and one that could move the
+/// keyboard onto a permission question could talk the user into answering it.
+#[cfg(windows)]
+fn watch_pane_key(view: &WebView, ui: Ui) -> Result<(), String> {
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F6;
+    use wry::WebViewExtWindows;
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0u32);
+        // SAFETY: the arguments are the engine's, valid during the call
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == u32::from(VK_F6.0) {
+                args.SetHandled(true)?;
+                ui.run(|app| app.focus_toolbar());
+            }
+        }
+        Ok(())
+    }));
+    let mut token = Default::default();
+    // SAFETY: called on the UI thread, which owns the web view
+    unsafe { view.controller().add_AcceleratorKeyPressed(&handler, &mut token) }.map_err(|e| e.to_string())
+}
+
+/// Test runs: a window is built hidden and out of the taskbar, for `show_off_screen` to place.
+pub(crate) fn hidden_for_tests(wb: WindowBuilder) -> WindowBuilder {
+    let wb = wb.with_visible(false).with_focused(false);
+    #[cfg(windows)]
+    let wb = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        wb.with_skip_taskbar(true)
+    };
+    wb
+}
+
+/// Test runs: shows a hidden window far off every monitor, without activating it. (A position given to the window
+/// builder isn't enough: the window library moves a window that is on no monitor onto the main one.) It is disabled
+/// as well, so that it can't take the keyboard: web views ask for focus whenever they're made, and Windows refuses it
+/// inside a disabled window. Test input arrives over DevTools, which doesn't need it. Nothing may call `set_visible`
+/// or full screen on such a window afterwards: the window library still thinks it is hidden.
+pub(crate) fn show_off_screen(window: &tao::window::Window) {
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos};
+        window.set_enable(false);
+        let hwnd = windows::Win32::Foundation::HWND(window.hwnd() as *mut core::ffi::c_void);
+        // SAFETY: the handle belongs to `window`, which is alive for the whole call
+        unsafe {
+            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        window.set_outer_position(LogicalPosition::new(-32000.0, -32000.0));
+        window.set_visible(true);
+    }
+}
+
+/// PELAGIC_TEST_OFFSCREEN=1: this is an automated test run.
+fn test_offscreen() -> bool {
+    std::env::var("PELAGIC_TEST_OFFSCREEN").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
 /// Saved API keys (encrypted with Windows DPAPI, or the system keyring elsewhere): this app's own key store first,
 /// then the Python Pelagic's (read only), so keys added there work here too.
 fn load_api_keys(keys: &panel::ApiKeys, root: &std::path::Path) {
     let mut roots = vec![root.to_path_buf()];
-    if let Some(py) = dirs::data_local_dir().map(|d| d.join("AtlasBrowser")) {
+    // automated test runs only ever see their own test profile's keys
+    if !test_offscreen()
+        && let Some(py) = dirs::data_local_dir().map(|d| d.join("AtlasBrowser"))
+    {
         roots.push(py);
     }
     let Ok(mut map) = keys.lock() else { return };
@@ -1139,28 +1441,6 @@ fn load_api_keys(keys: &panel::ApiKeys, root: &std::path::Path) {
             }
         }
     }
-}
-
-/// Proxy / VPN (Settings -> Proxy and VPN): browser-engine switches, read once when the engine starts.
-fn apply_proxy(store: &Store) {
-    let cfg = store.get("proxy");
-    let mode = cfg.get("mode").and_then(|v| v.as_str()).unwrap_or("system");
-    let host = cfg.get("host").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let port = cfg.get("port")
-        .and_then(|v| v.as_str().map(String::from).or_else(|| v.as_u64().map(|n| n.to_string())))
-        .unwrap_or_default();
-    let valid_host = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c));
-    let valid_port = port.parse::<u16>().map(|p| p > 0).unwrap_or(false);
-    let flags = match mode {
-        "direct" => "--no-proxy-server".to_string(),
-        "http" | "socks5" if valid_host && valid_port => {
-            format!("--proxy-server={mode}://{host}:{port} --force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-        }
-        _ => return,
-    };
-    let old = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
-    // SAFETY: called on the main thread before any other thread or webview starts.
-    unsafe { std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", format!("{old} {flags}").trim()) };
 }
 
 // Responses for the custom protocol, used by pages_glue.

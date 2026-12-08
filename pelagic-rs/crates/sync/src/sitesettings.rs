@@ -3,10 +3,12 @@
 //! `<profile>/site_permissions.json`:
 //!
 //! ```text
-//! {"example.com": {"geolocation": "allow", "notifications": "block"}, …}
+//! {"https://example.com": {"geolocation": "allow"}, "http://localhost:8080": {"notifications": "block"}, …}
 //! ```
 //!
-//! A site is the origin's host (or the whole origin when it has none). "Ask" is the absence of an entry.
+//! A decision belongs to an origin: scheme, host and, when it isn't the scheme's usual one, port. (Earlier files
+//! were keyed by host alone; such an entry still counts for that host's https address on the usual port, and nowhere
+//! else.) "Ask" is the absence of an entry.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -135,6 +137,21 @@ pub fn site_of(origin: &str) -> String {
     }
 }
 
+/// The origin of an address, as decisions are filed: "https://example.com", "http://localhost:8080". Addresses
+/// without one (and text that isn't an address) stand for themselves.
+pub fn origin_of(address: &str) -> String {
+    match url::Url::parse(address) {
+        Ok(u) if u.origin().is_tuple() => u.origin().ascii_serialization(),
+        _ => address.to_string(),
+    }
+}
+
+/// The host-only key of earlier files that still speaks for this origin: https on the usual port only.
+fn host_key(origin: &str) -> Option<String> {
+    let u = url::Url::parse(origin).ok()?;
+    (u.scheme() == "https" && u.port().is_none()).then(|| u.host_str().map(str::to_lowercase)).flatten()
+}
+
 /// One site's remembered decisions, for the permissions page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SiteEntry {
@@ -192,30 +209,50 @@ impl SitePermissions {
         util::atomic_write(&self.path, &pyjson::dumps_indent(&Value::Object(m), 2))
     }
 
+    fn lookup(&self, key: &str, perm: Permission) -> Option<Decision> {
+        self.sites.get(key).and_then(|m| m.get(&perm)).copied()
+    }
+
+    fn drop_one(&mut self, key: &str, perm: Permission) {
+        if let Some(m) = self.sites.get_mut(key) {
+            m.remove(&perm);
+            if m.is_empty() {
+                self.sites.remove(key);
+            }
+        }
+    }
+
     /// The decision for `origin` (an address or origin) and `perm`; Ask when nothing is remembered.
     pub fn get(&self, origin: &str, perm: Permission) -> Decision {
-        self.sites.get(&site_of(origin)).and_then(|m| m.get(&perm)).copied().unwrap_or(Decision::Ask)
+        let key = origin_of(origin);
+        self.lookup(&key, perm)
+            .or_else(|| host_key(&key).and_then(|old| self.lookup(&old, perm)))
+            .unwrap_or(Decision::Ask)
     }
 
     /// Remember a decision (Ask forgets it) and save.
     pub fn set(&mut self, origin: &str, perm: Permission, decision: Decision) -> io::Result<()> {
-        let site = site_of(origin);
+        let key = origin_of(origin);
+        if let Some(old) = host_key(&key) {
+            self.drop_one(&old, perm); // the new decision replaces what an earlier file said
+        }
         if decision == Decision::Ask {
-            if let Some(m) = self.sites.get_mut(&site) {
-                m.remove(&perm);
-                if m.is_empty() {
-                    self.sites.remove(&site);
-                }
-            }
+            self.drop_one(&key, perm);
         } else {
-            self.sites.entry(site).or_default().insert(perm, decision);
+            self.sites.entry(key).or_default().insert(perm, decision);
         }
         self.save()
     }
 
-    /// Forget every choice for a site (it will ask again) and save.
+    /// Forget every choice for a listed site, or for an address's origin (it will ask again), and save.
     pub fn reset_site(&mut self, site: &str) -> io::Result<()> {
-        if self.sites.remove(site).is_some() || self.sites.remove(&site_of(site)).is_some() {
+        let key = origin_of(site);
+        let mut removed = self.sites.remove(site).is_some();
+        removed |= self.sites.remove(&key).is_some();
+        if let Some(old) = host_key(&key) {
+            removed |= self.sites.remove(&old).is_some();
+        }
+        if removed {
             self.save()?;
         }
         Ok(())

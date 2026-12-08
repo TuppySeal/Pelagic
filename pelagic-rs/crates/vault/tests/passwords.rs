@@ -78,8 +78,23 @@ fn store() {
 
     ps.delete(&a.id).unwrap();
     assert!(ps.find("https://example.com", "me@x.com").is_none());
-    shred(&csv_path);
+    shred(&csv_path).unwrap();
     assert!(!csv_path.exists());
+    shred(&csv_path).unwrap(); // already gone is as good as removed
+}
+
+#[cfg(windows)]
+#[test]
+fn an_export_that_cannot_be_removed_is_reported() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = common::tempdir();
+    let path = dir.path().join("held.csv");
+    std::fs::write(&path, "secret").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap(); // others may only read
+    assert!(shred(&path).is_err());
+    assert!(path.exists());
+    drop(held);
+    shred(&path).unwrap();
 }
 
 #[test]

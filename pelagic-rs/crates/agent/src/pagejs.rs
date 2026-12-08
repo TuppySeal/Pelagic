@@ -626,6 +626,51 @@ pub const FOCUSED_FIELD: &str = r###"
 })()
 "###;
 
+/// What would receive a key press now: see msg::KeyTarget. Looks through shadow roots and same-origin frames; a
+/// password field's contents are left out.
+pub const KEY_TARGET: &str = r###"
+(() => {
+  const words = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  let el = document.activeElement;
+  for (;;) {
+    if (el && el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+    if (el && /^(iframe|frame)$/i.test(el.tagName)) {
+      let inner = null;
+      try { inner = el.contentDocument && el.contentDocument.activeElement; } catch (e) {}
+      if (inner) { el = inner; continue; }
+      return JSON.stringify({ kind: 'frame', state: location.href + '|frame|' + (el.src || '') });
+    }
+    break;
+  }
+  if (!el || /^(body|html)$/i.test(el.tagName) && !el.isContentEditable)
+    return JSON.stringify({ kind: 'page', state: location.href + '|page' });
+  const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') || '').toLowerCase();
+  const role = (el.getAttribute('role') || '').toLowerCase();
+  const pressed = ['button', 'a', 'summary'].includes(tag) || ['button', 'link', 'menuitem', 'option', 'tab'].includes(role) ||
+    tag === 'input' && ['button', 'submit', 'image', 'reset', 'checkbox', 'radio'].includes(type);
+  const caption = el.labels && el.labels[0] ? el.labels[0].innerText : '';
+  const label = words(el.getAttribute('aria-label') || (pressed ? el.innerText || (type === 'checkbox' || type === 'radio' ? caption : el.value) : '') ||
+    caption || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('title') || tag);
+  const form = el.form || el.closest('form');
+  let submit = '';
+  if (form) {
+    const b = Array.from(form.elements || []).find((x) => x.tagName === 'BUTTON' && x.type === 'submit' || x.tagName === 'INPUT' && x.type === 'submit')
+      || form.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
+    if (b) submit = words(b.getAttribute('aria-label') || b.innerText || b.value || b.getAttribute('alt'));
+  }
+  const search = type === 'search' || role === 'searchbox' || !!el.closest('[role=search]') ||
+    !!form && form.getAttribute('role') === 'search' ||
+    /^(q|query|search)$/i.test(el.getAttribute('name') || '') ||
+    /search/i.test([el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].join(' '));
+  const composer = !pressed && (el.isContentEditable || tag === 'textarea' ||
+    role === 'textbox' && el.getAttribute('aria-multiline') === 'true');
+  const post = !!form && (form.getAttribute('method') || '').toLowerCase() === 'post';
+  const value = type === 'password' ? '' : String(el.isContentEditable ? el.innerText : el.value || '').slice(0, 500);
+  const state = [location.href, tag, type, el.id, el.getAttribute('name'), label, submit, value].join('|');
+  return JSON.stringify({ kind: pressed ? 'button' : 'field', label, submit, form: !!form, post, search, composer, state });
+})()
+"###;
+
 /// Formatted text into the focused field of this frame: a paste event first (rich editors handle it), then the
 /// browser's own insert commands, which keep undo and fire the page's input events.
 pub const PASTE_HTML: &str = r###"

@@ -420,7 +420,7 @@ mod dump {
             Download { id: 2, file: "report.pdf".into(), url: "https://x/report.pdf".into(), host: "x".into(), total: 123456, state: DownloadState::Done, ..Default::default() },
             Download { id: 3, file: "setup.exe".into(), url: "https://x/setup.exe".into(), state: DownloadState::Failed, error: "Network error".into(), ..Default::default() },
         ];
-        std::fs::write(dir.join("downloads.html"), downloads_page(&dl, true)).unwrap();
+        std::fs::write(dir.join("downloads.html"), downloads_page(&dl, true, true)).unwrap();
         std::fs::write(dir.join("unsafe.html"), unsafe_site_page("https://evil.example/login", UnsafeKind::Phishing)).unwrap();
         let art = ReaderArticle { ok: true, title: "Tides".into(), site: "Ocean News".into(), byline: "Ann".into(), url: "https://news.example/tides".into(),
             html: "<p>The tide rises.</p><blockquote>Quote</blockquote><pre>code</pre>".into(), words: 600 };
@@ -438,7 +438,7 @@ mod global_name_tests {
             crate::start_page(&Default::default(), &[], &s),
             crate::history_page(&[]),
             crate::bookmarks_page(&[], &[]),
-            crate::downloads_page(&[], false),
+            crate::downloads_page(&[], false, true),
             crate::unsafe_site_page("https://x.test/", crate::UnsafeKind::Phishing),
         ];
         for p in pages {

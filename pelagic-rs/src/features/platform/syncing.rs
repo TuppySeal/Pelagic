@@ -305,7 +305,7 @@ impl SyncData for AppData {
 /// One round on a worker thread (skipped when sync is off or a round is running).
 pub fn sync_now(app: &mut App) {
     let cfg = config(&mut app.store.lock().unwrap());
-    if cfg.folder().is_none() {
+    if cfg.folder().is_none() || held_back(app) {
         return;
     }
     let st = &mut app.features.platform.sync;
@@ -352,10 +352,20 @@ pub fn tick(app: &mut App) {
     }
 }
 
+/// A file Pelagic couldn't read must not be synced: what arrived for it couldn't be kept, and the next round would
+/// take it for deleted here.
+fn held_back(app: &App) -> bool {
+    let held = app.store.lock().unwrap().some_file_off_limits();
+    if held {
+        set_status("Sync is paused: some of your data couldn't be read when Pelagic started. Restart Pelagic to try again.");
+    }
+    held
+}
+
 /// The window is closing: one last round (blocking), so the other computers see the latest.
 pub fn exit(app: &mut App) {
     let cfg = config(&mut app.store.lock().unwrap());
-    if cfg.folder().is_none() {
+    if cfg.folder().is_none() || held_back(app) {
         return;
     }
     let engine = app.features.platform.sync.engine.clone();

@@ -58,7 +58,8 @@ pub fn serve(store: &Arc<Mutex<Store>>, downloads: &Arc<Mutex<Vec<DownloadItem>>
             pages::bookmarks_page(&marks, &store.folders)
         }
         "downloads-mini" => crate::downloads_ui::mini_page(&downloads.lock().unwrap()),
-        "downloads" => pages::downloads_page(&download_rows(&downloads.lock().unwrap()), store.get_bool("download_ask", false)),
+        "downloads" => pages::downloads_page(&download_rows(&downloads.lock().unwrap()), store.get_bool("download_ask", false),
+                                             crate::downloads::CONTROLS),
         "settings" => settings_page(&store),
         "blocked" => {
             let q = parse_query(&query);
@@ -147,26 +148,32 @@ fn history_rows(store: &Store) -> Vec<pages::HistoryEntry> {
         icon: crate::favicons::url_for(&e.url) }).collect()
 }
 
-fn download_rows(d: &[DownloadItem]) -> Vec<pages::Download> {
-    d.iter().rev().map(|i| {
+pub(crate) fn download_rows(d: &[DownloadItem]) -> Vec<pages::Download> {
+    d.iter().rev().filter(|i| i.state != "discarding").map(|i| {
         let state = match i.state.as_str() {
             "downloading" => pages::DownloadState::Running,
+            "paused" => pages::DownloadState::Paused,
+            "asking" => pages::DownloadState::Asking,
+            "confirm" => pages::DownloadState::Confirm,
             "failed" => pages::DownloadState::Failed,
+            "cancelled" => pages::DownloadState::Cancelled,
             _ if !std::path::Path::new(&i.path).exists() => pages::DownloadState::Missing,
             _ => pages::DownloadState::Done,
         };
-        let total = std::fs::metadata(&i.path).map(|m| m.len()).unwrap_or(0);
+        // a finished file speaks for itself; before that, the engine's counts do
+        let on_disk = (state == pages::DownloadState::Done).then(|| std::fs::metadata(&i.path).ok().map(|m| m.len())).flatten();
         pages::Download {
             id: i.id as u64,
             url: i.url.clone(),
             file: std::path::Path::new(&i.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             path: i.path.clone(),
             host: i.url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("").to_string(),
-            received: total,
-            total,
+            received: on_disk.unwrap_or(i.received),
+            total: on_disk.unwrap_or(i.total),
+            speed: i.speed,
+            error: i.error.clone(),
             state,
             time: i.started,
-            ..Default::default()
         }
     }).collect()
 }
@@ -180,12 +187,7 @@ fn settings_page(store: &Store) -> String {
         "<option value={k} {s}>{n}</option>", s = if store.get_str("search_engine") == *k { "selected" } else { "" })).collect();
     let checked = |k: &str, d: bool| if store.get_bool(k, d) { "checked" } else { "" };
     let lines = |k: &str| store.get(k).as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-    let proxy = store.get("proxy");
-    let p = |k: &str| esc(proxy.get(k).and_then(|v| v.as_str()).unwrap_or(""));
-    let mode = proxy.get("mode").and_then(|v| v.as_str()).unwrap_or("system").to_string();
-    let modes: String = [("system", "Use the computer's settings (and any VPN app)"), ("direct", "No proxy"),
-                         ("http", "HTTP proxy"), ("socks5", "SOCKS5 proxy (VPN services, Tor)")]
-        .iter().map(|(k, n)| format!("<option value={k} {s}>{n}</option>", s = if mode == *k { "selected" } else { "" })).collect();
+    let proxy = crate::netproxy::settings_section(&store.get("proxy"), crate::netproxy::SUPPORTED);
     format!(r#"<!doctype html><html><head><meta charset=utf-8><title>Settings</title><style>
 body{{margin:0;background:#0f1720;color:#e8eef4;font:14px/1.5 'Segoe UI',system-ui,sans-serif}}
 main{{max-width:760px;margin:0 auto;padding:28px 24px}} h1{{font-weight:600}} h2{{font-size:16px;margin-top:28px;color:#FFB98A}}
@@ -196,12 +198,17 @@ textarea{{width:100%;height:90px}} .muted{{color:#93a4b5;font-size:13px}} label{
 <label>Search engine <select data-k=search_engine>{opts}</select></label>
 <label>Home page <input data-k=home value="{home}" placeholder="pelagic://start"></label>
 <label><input type=checkbox data-k=bookmarks_bar {bar}> Show the bookmarks bar</label>
-<label><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
+<label {noask}><input type=checkbox data-k=download_ask {ask}> Ask where to save each download</label>
 <label>When a download starts <select data-k=downloads_ui>{dlui}</select></label>
-<h2 id=ai>AI</h2>
+{openwith}<h2 id=ai>AI</h2>
+<label>Provider <select id=kprov>{providers}</select></label>
+<label>API key <input id=kval type=password size=44 spellcheck=false autocomplete=off placeholder="Paste your key">
+<button id=ksave>Save key</button></label>
+{saved}<div class=muted>Keys are saved encrypted on this computer and sent only to their own provider. Pick the provider and
+model in the AI panel (Ctrl+Shift+A). Keys saved in the regular Pelagic, and keys in environment variables, work here too.</div>
 <p><button onclick="send('openrouter_signin')">Sign in with OpenRouter…</button></p>
 <div class=muted>Log in instead of pasting an API key: one OpenRouter account gives Pelagic AI Claude, GPT, Gemini and hundreds
-of other models. API keys saved in the regular Pelagic, and keys in environment variables, work here too.</div>
+of other models.</div>
 <h2>Privacy and safety</h2>
 <label><input type=checkbox data-k=safe_browsing {safe}> Warn me before opening dangerous or deceptive sites</label>
 <div class=muted>Checked on this computer against public phishing and malware lists; the sites you visit aren't sent anywhere.</div>
@@ -217,10 +224,7 @@ of other models. API keys saved in the regular Pelagic, and keys in environment 
 <textarea data-k=blocklist_urls data-lines placeholder="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">{lists}</textarea>
 <div class=muted>Never block:</div>
 <textarea data-k=allowed_domains data-lines>{allowed}</textarea>
-<h2>Proxy and VPN</h2>
-<label>Connection <select id=pmode>{modes}</select></label>
-<label>Server <input id=phost value="{phost}" placeholder="127.0.0.1"> Port <input id=pport value="{pport}" size=6 placeholder="1080"></label>
-<div class=muted>Takes effect when Pelagic restarts. A VPN app on this computer already covers Pelagic with the first choice.</div>
+{proxy}
 </main><script>
 const send=(cmd,x)=>window.ipc.postMessage(JSON.stringify(Object.assign({{cmd}},x||{{}})));
 document.querySelectorAll('[data-k]').forEach(el=>el.addEventListener('change',()=>{{
@@ -229,16 +233,68 @@ document.querySelectorAll('[data-k]').forEach(el=>el.addEventListener('change',(
   send('set',{{key:el.dataset.k,value:v}});
 }}));
 document.querySelectorAll('[data-open]').forEach(a=>a.addEventListener('click',e=>{{e.preventDefault();send('open',{{url:a.dataset.open,newTab:false}});}}));
+document.querySelectorAll('button[data-c]').forEach(b=>b.addEventListener('click',()=>send(b.dataset.c)));
+const saveKey=()=>{{ if(!kval.value.trim()){{kval.focus();return;}} send('api_key_save',{{id:kprov.value,key:kval.value}}); kval.value=''; }};
+ksave.addEventListener('click',saveKey);
+kval.addEventListener('keydown',e=>{{if(e.key==='Enter')saveKey();}});
+document.querySelectorAll('[data-forget]').forEach(b=>b.addEventListener('click',()=>send('api_key_remove',{{id:b.dataset.forget}})));
 const proxy=()=>send('set',{{key:'proxy',value:{{mode:pmode.value,host:phost.value.trim(),port:pport.value.trim()}}}});
-[pmode,phost,pport].forEach(e=>e.addEventListener('change',proxy));
+if(window.pmode)[pmode,phost,pport].forEach(e=>e.addEventListener('change',proxy));
 </script></body></html>"#,
         dlui = [("overlay", "Show a downloads bubble under the toolbar"), ("tab", "Open the downloads page in a new tab"),
                 ("window", "Open a small Downloads window")].iter().map(|(k, n)| format!("<option value={k} {s}>{n}</option>",
                 s = if crate::downloads_ui::mode_of(store) == *k { "selected" } else { "" })).collect::<String>(),
         home = esc(&store.get_str("home")), bar = checked("bookmarks_bar", true), ask = checked("download_ask", false),
+        noask = if crate::downloads::CONTROLS { "" } else { "style=display:none" },
         ad = checked("adblock", true), db = checked("domain_block", true), safe = checked("safe_browsing", true),
         blocked = esc(&lines("blocked_domains")), lists = esc(&lines("blocklist_urls")), allowed = esc(&lines("allowed_domains")),
-        phost = p("host"), pport = p("port"))
+        openwith = open_with_section(), providers = key_providers(store),
+        saved = saved_keys(store))
+}
+
+/// The providers that take an API key, with the one in use picked.
+fn key_providers(store: &Store) -> String {
+    let cfg = ai::ProviderConfig::from_settings(&store.settings);
+    let selected = store.get_str("selected");
+    let selected = if selected.is_empty() { "gemini".to_string() } else { selected };
+    ai::all_providers(&cfg).iter().filter(|p| p.needs_key).map(|p| format!(
+        "<option value=\"{}\" {}>{}</option>", esc(&p.id), if p.id == selected { "selected" } else { "" }, esc(&p.name)))
+        .collect()
+}
+
+/// The keys saved in this profile: which provider, how each ends, and a button to forget it.
+fn saved_keys(store: &Store) -> String {
+    let cfg = ai::ProviderConfig::from_settings(&store.settings);
+    let keys = crate::apikeys::key_store(&store.root);
+    let mut ids = keys.providers();
+    ids.sort();
+    ids.iter().map(|id| {
+        let name = ai::find_provider(&cfg, id).map(|p| p.name).unwrap_or_else(|| id.clone());
+        let end = crate::apikeys::tail(&keys.get_key(id));
+        let end = if end.is_empty() { String::new() } else { format!(" ••••{}", esc(&end)) };
+        format!("<label>✓ {}{end} <button data-forget=\"{}\">Remove</button></label>\n", esc(&name), esc(id))
+    }).collect()
+}
+
+/// Settings → Open with: Pelagic in Windows' "Open with" lists.
+fn open_with_section() -> String {
+    #[cfg(windows)]
+    {
+        let added = crate::openas::windows_apps::is_added();
+        let first = if added {
+            "<button data-c=openas_remove>Remove from “Open with”</button> <span class=muted>✓ Pelagic is listed</span>"
+        } else {
+            "<button data-c=openas_add>Add Pelagic to “Open with”</button>"
+        };
+        format!("<h2 id=openwith>Open files with Pelagic</h2>\n<p>{first} <button data-c=openas_defaults>Choose default apps…</button></p>\n\
+                 <div class=muted>Lists Pelagic under “Open with” for web pages, PDFs and pictures, and among the browsers in \
+                 Windows’ Default apps, for your Windows account only. It doesn’t change any default: you choose that in \
+                 Windows. You can also drag a file onto Pelagic’s shortcut or type its path in the address bar.</div>\n")
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
+    }
 }
 
 /// Commands from Pelagic's own pages (the caller has already checked the page is one of ours).
@@ -248,10 +304,11 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
     let new_tab = msg["new_tab"].as_bool().or(msg["newTab"].as_bool()).unwrap_or(false);
     let mut store = app.store.lock().unwrap();
     match cmd {
+        // the start page's box takes the same things as the address bar: an address, or words to search for
         "search" => {
             let q = s("query");
             if q.trim().is_empty() { return Effect::None; }
-            Effect::Open { url: store.search_url(q.trim()), new_tab: false }
+            Effect::Open { url: q, new_tab: false }
         }
         "open" => Effect::Open { url: s("url"), new_tab },
         "open_settings" => Effect::Open { url: "pelagic://settings".into(), new_tab: true },
@@ -320,32 +377,90 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
         // downloads
         "download_open" | "download_show" | "download_folder" => {
             let id = msg["id"].as_u64().unwrap_or(0) as u32;
-            if let Some(p) = app.downloads.lock().unwrap().iter().find(|d| d.id == id).map(|d| d.path.clone()) {
-                open_path(&p, cmd != "download_open");
+            let open = cmd == "download_open";
+            // only a finished download is a file to open
+            if let Some(p) = app.downloads.lock().unwrap().iter().find(|d| d.id == id && (!open || d.state == "done"))
+                .map(|d| d.path.clone())
+            {
+                open_path(&p, !open);
             }
+            Effect::None
+        }
+        "download_pause" | "download_resume" | "download_cancel" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            drop(store);
+            app.download_control(id, cmd);
             Effect::None
         }
         "download_retry" => {
             let id = msg["id"].as_u64().unwrap_or(0) as u32;
-            let url = app.downloads.lock().unwrap().iter().find(|d| d.id == id).map(|d| d.url.clone());
-            url.map(|u| Effect::Open { url: u, new_tab: true }).unwrap_or(Effect::None)
+            let url = app.downloads.lock().ok().and_then(|mut d| {
+                let n = d.iter().position(|i| i.id == id && !crate::downloads::is_active(&i.state))?;
+                Some(d.remove(n).url) // the new attempt gets a row of its own
+            });
+            drop(store);
+            if let Some(u) = url {
+                app.download_again(u);
+                app.downloads_settled();
+            }
+            Effect::None
+        }
+        // a program waiting for the user's decision
+        "download_keep" | "download_discard" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            drop(store);
+            app.download_answer(id, cmd == "download_keep");
+            Effect::None
         }
         "download_remove" => {
             let id = msg["id"].as_u64().unwrap_or(0) as u32;
-            app.downloads.lock().unwrap().retain(|d| d.id != id);
+            app.downloads.lock().unwrap().retain(|d| d.id != id || crate::downloads::is_active(&d.state));
             Effect::None
         }
-        "downloads_clear" => { app.downloads.lock().unwrap().retain(|d| d.state == "downloading"); Effect::Refresh("downloads") }
+        "downloads_clear" => {
+            app.downloads.lock().unwrap().retain(|d| crate::downloads::is_active(&d.state));
+            Effect::Refresh("downloads")
+        }
         "downloads_open_folder" => {
-            if let Some(d) = dirs::download_dir() { open_path(&d.to_string_lossy(), false); }
+            open_path(&crate::downloads_dir().to_string_lossy(), false);
             Effect::None
         }
         "download_ask" => { store.set("download_ask", Value::Bool(msg["value"].as_bool().unwrap_or(false))); Effect::None }
+        "download_open_with" => {
+            let id = msg["id"].as_u64().unwrap_or(0) as u32;
+            if let Some(p) = app.downloads.lock().unwrap().iter().find(|d| d.id == id && d.state == "done").map(|d| d.path.clone()) {
+                crate::openas::choose_app_for(&p);
+            }
+            Effect::None
+        }
         // settings page
+        #[cfg(windows)]
+        "openas_add" | "openas_remove" => {
+            drop(store);
+            if cmd == "openas_remove" {
+                crate::openas::windows_apps::remove();
+            } else if let Err(e) = crate::openas::windows_apps::add() {
+                app.show_infobar("openas", &e, &[("", "OK")]);
+            }
+            Effect::Refresh("settings")
+        }
+        "openas_defaults" => {
+            crate::openas::open_default_apps();
+            Effect::None
+        }
         "openrouter_signin" => {
             drop(store);
             app.openrouter_signin();
             Effect::None
+        }
+        "api_key_save" | "api_key_remove" => {
+            drop(store);
+            let result = if cmd == "api_key_save" { app.save_api_key(&s("id"), &s("key")) } else { app.remove_api_key(&s("id")) };
+            if let Err(e) = result {
+                app.show_infobar("apikey", &e, &[("", "OK")]);
+            }
+            app.panel_init();
+            Effect::Refresh("settings")
         }
         "set" => {
             let key = s("key");
@@ -370,11 +485,12 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
 fn open_path(path: &str, reveal: bool) {
     #[cfg(windows)]
     {
-        let _ = if reveal {
-            std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn()
-        } else {
-            std::process::Command::new("explorer").arg(path).spawn()
-        };
+        use std::os::windows::process::CommandExt;
+        // explorer splits its command line at spaces and commas: quote the path itself (a file name can't hold quotes)
+        let arg = if reveal { format!("/select,\"{path}\"") } else { format!("\"{path}\"") };
+        let mut explorer = std::process::Command::new("explorer");
+        crate::netproxy::clean_child(&mut explorer);
+        let _ = explorer.raw_arg(arg).spawn();
     }
     #[cfg(not(windows))]
     {

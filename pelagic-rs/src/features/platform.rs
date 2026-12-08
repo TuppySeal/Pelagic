@@ -6,8 +6,7 @@
 
 mod groups;
 mod html;
-#[allow(dead_code)] // the permission handler waits on main.rs (see permission_check)
-mod perms;
+pub(crate) mod perms;
 mod profiles;
 mod safe;
 mod syncing;
@@ -22,8 +21,7 @@ use std::path::{Path, PathBuf};
 // for main.rs / agent_run.rs (see the report: they aren't wired in yet)
 #[allow(unused_imports)]
 pub use groups::{AUTO_KEY as AUTO_GROUP_KEY, Group, Groups};
-#[allow(unused_imports)]
-pub use perms::{PermissionCheck, permission_check};
+pub use perms::keeps_running;
 #[allow(unused_imports)]
 pub use safe::download_check;
 
@@ -83,11 +81,15 @@ pub fn page_message(_app: &mut App, _tab: u32, _origin: &str, _msg: &Value) -> b
     false
 }
 
-pub fn page_load(app: &mut App, _tab: u32, _url: &str, finished: bool) {
+pub fn page_load(app: &mut App, tab: u32, _url: &str, finished: bool) {
+    if !finished {
+        perms::navigated(app, tab);
+    }
     groups::page_load(app, finished);
 }
 
 pub fn tick(app: &mut App) {
+    perms::refresh(app);
     safe::tick(app);
     syncing::tick(app);
     let live: Vec<u32> = app.tabs.iter().map(|t| t.id).collect();

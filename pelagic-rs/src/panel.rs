@@ -46,6 +46,7 @@ pub fn providers_json(store: &Store, keys: &dyn Fn(&str) -> Option<String>) -> V
     json!({
         "providers": list, "selected": selected, "model": model,
         "no_context": store.get_bool("no_context", false),
+        "guard": store.get_bool("guard", true), "confirm_all": store.get_bool("confirm_all", false),
         "core_sets": sets, "core_active": active, "core_enabled": ai::core_enabled(&store.settings),
         "greeting": GREETING, "local": local, "local_help": LOCAL_HELP,
     })
@@ -64,8 +65,18 @@ impl App {
     }
 
     pub fn panel_init(&self) {
+        if self.panel.is_none() {
+            return;
+        }
         let keys = self.key_lookup();
-        let state = providers_json(&self.store.lock().unwrap(), &keys);
+        let (mut state, root, cfg) = {
+            let store = self.store.lock().unwrap();
+            (providers_json(&store, &keys), store.root.clone(), ProviderConfig::from_settings(&store.settings))
+        };
+        // the API key box under the gear, for the selected provider
+        if let Some(p) = state["selected"].as_str().and_then(|id| ai::find_provider(&cfg, id)) {
+            state["key"] = crate::apikeys::status(&root, keys(&p.id).as_deref(), &p);
+        }
         self.panel_js("init", &[state]);
     }
 
@@ -114,12 +125,25 @@ impl App {
                 self.panel_init();
             }
             "core_edit" => self.open("pelagic://settings#ai", true),
+            "key_save" | "key_remove" => {
+                let result = if cmd == "key_save" { self.save_api_key(&s("id"), &s("key")) } else { self.remove_api_key(&s("id")) };
+                match result {
+                    Ok(()) => {
+                        self.panel_init();
+                        let note = if cmd == "key_save" { "API key saved." } else { "API key removed." };
+                        self.panel_js("usage", &[json!(note)]);
+                    }
+                    Err(e) => self.panel_js("say", &[json!("Error"), json!(e), json!("err")]),
+                }
+                self.refresh_internal("settings");
+            }
             "openrouter_signin" => self.openrouter_signin(),
             "clear" => {
                 self.panel_state.history.clear();
                 self.panel_state.generation += 1;
             }
-            "confirm" => self.agent_confirm(msg["yes"].as_bool().unwrap_or(false)),
+            "confirm" => self.agent_confirm(msg["id"].as_u64().unwrap_or(0), msg["yes"].as_bool().unwrap_or(false)),
+            "guard" | "confirm_all" => self.store.lock().unwrap().set(cmd, json!(msg["value"].as_bool().unwrap_or(true))),
             "stop" if self.agent.is_some() => self.agent_stop(),
             "stop" if crate::features::automations::stop_local(self) => {}
             "stop" => {
@@ -167,7 +191,7 @@ impl App {
             let js = "JSON.stringify({title: document.title, url: location.href, \
                       selection: String(getSelection()), text: (document.body ? document.body.innerText : '').slice(0, 20000)})";
             let p = proxy.clone();
-            let ok = tab.map(|t| t.view.evaluate_script_with_callback(js, move |raw| {
+            let ok = tab.and_then(|t| t.view.as_ref()).map(|v| v.evaluate_script_with_callback(js, move |raw| {
                 let _ = p.send_event(Ev::AiPage { turn, page: raw });
             }).is_ok()).unwrap_or(false);
             if ok {
@@ -215,8 +239,9 @@ impl App {
         };
         let key = ai::resolve_key(self.key_lookup()(&provider.id).as_deref(), &provider);
         if provider.needs_key && key.is_empty() {
-            return self.ai_done(turn, Err(format!("{} has no API key yet. Add one in Settings → AI providers, or set {}.",
-                                                 provider.name, provider.env.first().cloned().unwrap_or_default())), String::new());
+            let env = provider.env.first().map(|v| format!(", or set {v}")).unwrap_or_default();
+            return self.ai_done(turn, Err(format!("{} has no API key yet. Paste one under the gear button above (or in \
+                                                 Settings → AI){env}.", provider.name)), String::new());
         }
         let session = self.panel_state.session.get_or_insert_with(|| Arc::new(Meter::new())).clone();
         let proxy = self.proxy.clone();

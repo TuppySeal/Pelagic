@@ -123,8 +123,8 @@ pub struct State {
     save_seq: u64,
     /// Import from Google Password Manager: armed by the passwords page, consulted by the download handler.
     pub google: Arc<vault::passwords::GoogleImport>,
-    /// Google's export being downloaded to this temporary file (imported and shredded when it finishes).
-    google_file: Option<std::path::PathBuf>,
+    /// Google's export being downloaded, in this tab, to this temporary file (imported and shredded when it ends).
+    google_file: Option<(u32, std::path::PathBuf)>,
 }
 
 /// For main.rs's download handler: is this download Google's password export (started from the passwords page
@@ -133,33 +133,84 @@ pub fn google_download_check(app: &App) -> Arc<vault::passwords::GoogleImport> {
     app.features.passwords.google.clone()
 }
 
-/// Google's export is downloading to `path` (a temporary file in the profile).
-pub fn google_download_started(app: &mut App, path: std::path::PathBuf) {
-    app.features.passwords.google_file = Some(path);
+/// Google's export is downloading, in `tab`, to `path` (a temporary file in the profile).
+pub fn google_download_started(app: &mut App, tab: u32, path: std::path::PathBuf) {
+    app.features.passwords.google_file = Some((tab, path));
+}
+
+/// The tab the export is arriving in, while it is.
+pub fn google_download_tab(app: &App) -> Option<u32> {
+    app.features.passwords.google_file.as_ref().map(|(tab, _)| *tab)
 }
 
 /// A download finished: if it was Google's export, import it, shred the file and say so. True = handled.
 pub fn google_download_done(app: &mut App, path: Option<&std::path::Path>, ok: bool) -> bool {
-    let Some(file) = app.features.passwords.google_file.clone() else { return false };
-    if path.is_some_and(|p| p != file.as_path()) {
+    let Some((_, file)) = app.features.passwords.google_file.clone() else { return false };
+    if path != Some(file.as_path()) {
         return false;
     }
     app.features.passwords.google_file = None;
-    let v = vault_of(app);
-    let text = if !ok {
-        "The export from Google didn't finish downloading. Try Import from Google again.".to_string()
-    } else {
-        match v.passwords.import_csv(&file) {
-            Ok((added, updated, skipped)) => format!(
-                "Imported from Google Password Manager: {added} added, {updated} updated, {skipped} skipped. \
-                 The exported file was deleted."),
-            Err(e) => format!("Couldn't import Google's export: {e}"),
-        }
-    };
-    vault::passwords::shred(&file);
-    let _ = std::fs::remove_file(&file);
-    notice(app, "passwords", "Import from Google", &text, ok);
+    // three things that can each fail: the download, the import, removing the plain-text file
+    let imported = ok.then(|| vault_of(app).passwords.import_csv(&file));
+    let removed = vault::passwords::shred(&file).map_err(|e| e.to_string());
+    let worked = matches!(imported, Some(Ok(_)));
+    let text = google_report(imported, removed, &file);
+    notice(app, "passwords", "Import from Google", &text, worked);
+    show_message(app, &text); // the passwords page isn't the one on screen
     true
+}
+
+/// What the user is told once Google's export has been dealt with. `imported` is None when it never finished
+/// downloading; `removed` says whether the plain-text file is really gone.
+fn google_report(imported: Option<Result<(usize, usize, usize), String>>, removed: Result<(), String>,
+                 file: &std::path::Path) -> String {
+    let downloaded = imported.is_some();
+    let mut text = match imported {
+        None => "The export from Google didn't finish downloading, so nothing was imported. \
+                 Try Import from Google again.".to_string(),
+        Some(Ok((added, updated, skipped))) => format!(
+            "Imported from Google Password Manager: {added} added, {updated} updated, {skipped} skipped."),
+        Some(Err(e)) => format!("Couldn't import Google's export: {e}."),
+    };
+    match removed {
+        Ok(()) if downloaded => text.push_str(" The exported file was deleted."),
+        Ok(()) => {}
+        Err(e) => text.push_str(&format!(
+            " The exported file could NOT be deleted ({e}). It holds your passwords unencrypted: delete it \
+             yourself: {}", file.display())),
+    }
+    text
+}
+
+/// Removes Google exports (and half-downloaded ones) from the profile folder. Nothing else is ever downloaded
+/// there. Returns how many went, and those that wouldn't.
+fn clear_exports(root: &std::path::Path) -> (usize, Vec<String>) {
+    let (mut removed, mut stuck) = (0, vec![]);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !(name.starts_with("google-import-") || name.ends_with(".crdownload")) || !entry.path().is_file() {
+            continue;
+        }
+        match vault::passwords::shred(entry.path()) {
+            Ok(()) => removed += 1,
+            Err(e) => stuck.push(format!("{} ({e})", entry.path().display())),
+        }
+    }
+    (removed, stuck)
+}
+
+/// At start: an earlier run may have ended before it could remove Google's export. (Not to be called while another
+/// Pelagic uses this profile: it might be importing one.)
+pub fn remove_leftover_exports(app: &mut App) {
+    let root = app.store.lock().unwrap().root.clone();
+    let (removed, stuck) = clear_exports(&root);
+    if !stuck.is_empty() {
+        show_message(app, &format!("A password export an earlier run left behind couldn't be deleted. It is not \
+                                    encrypted: delete it yourself: {}", stuck.join(", ")));
+    } else if removed > 0 {
+        show_message(app, "Pelagic deleted a Google password export that an earlier run left behind unencrypted. If \
+                           you still need those passwords, use Import from Google again.");
+    }
 }
 
 const BAR_SAVE: &str = "pw-save";
@@ -893,6 +944,35 @@ mod tests {
                 assert!(!page.contains(bad));
             }
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn google_import_reports_download_import_and_removal_separately() {
+        let file = Path::new("C:/profile/google-import-1.csv");
+        let done = google_report(Some(Ok((2, 1, 0))), Ok(()), file);
+        assert!(done.contains("2 added") && done.ends_with("The exported file was deleted."));
+        let unreadable = google_report(Some(Err("not a CSV".into())), Ok(()), file);
+        assert!(unreadable.starts_with("Couldn't import") && !unreadable.contains("Imported"));
+        let kept = google_report(Some(Ok((2, 0, 0))), Err("in use".into()), file);
+        assert!(kept.contains("2 added") && kept.contains("could NOT be deleted (in use)"));
+        assert!(!kept.contains("was deleted") && kept.contains("google-import-1.csv"));
+        let cut_off = google_report(None, Ok(()), file);
+        assert!(cut_off.contains("nothing was imported") && !cut_off.contains("deleted"));
+        let cut_off_kept = google_report(None, Err("in use".into()), file);
+        assert!(cut_off_kept.contains("could NOT be deleted"));
+    }
+
+    #[test]
+    fn exports_left_by_an_earlier_run_are_removed() {
+        let root = temp_dir("leftovers");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["google-import-41.csv", "Unconfirmed 77.crdownload", "settings.json", "My Passwords.csv"] {
+            std::fs::write(root.join(name), "x").unwrap();
+        }
+        assert_eq!(clear_exports(&root), (2, vec![]));
+        assert!(!root.join("google-import-41.csv").exists() && !root.join("Unconfirmed 77.crdownload").exists());
+        assert!(root.join("settings.json").exists() && root.join("My Passwords.csv").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 }

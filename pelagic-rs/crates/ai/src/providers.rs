@@ -486,7 +486,7 @@ pub fn chat_with(p: &Provider, key: &str, messages: &[Message], o: &ChatOptions)
         return err("No base URL configured for this provider.");
     }
     if p.needs_key && key.is_empty() {
-        return err(format!("No API key set for {}. Add one in Settings → AI providers.", p.name));
+        return err(format!("No API key set for {}. Add one in Settings → AI.", p.name));
     }
     if p.model.trim().is_empty() {
         return err(format!("No model selected for {}.", p.name));

@@ -6,7 +6,7 @@
 //! the editing itself (in-page dialogs and a Customize drawer) and reports the result over IPC.
 //!
 //! ## IPC commands sent by the start page
-//! - `{cmd:"search", query}` — the search box was submitted (non-empty, trimmed).
+//! - `{cmd:"search", query}` — the box was submitted (non-empty, trimmed): words to search for, or an address.
 //! - `{cmd:"open", url, new_tab}` — a shortcut whose URL isn't a plain http(s)/ftp/file link was clicked
 //!   (plain links navigate normally).
 //! - `{cmd:"shortcut_add", title, url}` — "+ Add shortcut" dialog saved (url already normalized, title falls back
@@ -324,8 +324,8 @@ pub fn start_page(settings: &HomeSettings, tiles: &[Shortcut], env: &StartEnv) -
     }
     if o.home_show_search {
         parts.push_str(&format!(
-            "<form id=\"search\" role=\"search\"><input name=\"q\" placeholder=\"Search {engine}\" autofocus \
-             autocomplete=\"off\" aria-label=\"Search {engine}\"></form>"
+            "<form id=\"search\" role=\"search\"><input name=\"q\" placeholder=\"Search {engine} or enter address\" \
+             autocomplete=\"off\" spellcheck=\"false\" aria-label=\"Search {engine} or enter address\"></form>"
         ));
     }
     if o.home_show_shortcuts {
@@ -566,7 +566,8 @@ mod tests {
         let html = start_page(&s, &tiles, &env());
         assert!(html.starts_with("<!doctype html>"));
         assert!(html.contains("<h1>Pelagic</h1>"));
-        assert!(html.contains("placeholder=\"Search DuckDuckGo\""));
+        assert!(html.contains("placeholder=\"Search DuckDuckGo or enter address\""));
+        assert!(!html.contains("autofocus"), "a new tab leaves the cursor in the address bar");
         assert!(html.contains("href=\"https://github.com/\""));
         assert!(html.contains("<span class=\"letter\">G</span>"));
         assert!(html.contains("data-edit=\"0\""));

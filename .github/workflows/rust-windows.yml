@@ -1,0 +1,58 @@
+# Builds and tests the Rust Pelagic on a clean Windows machine from pinned versions (compiler:
+# pelagic-rs/rust-toolchain.toml; crates: Cargo.lock with --locked; llvm-mingw: below, checked against its SHA-256),
+# then builds the installer, installs it, starts the app and uninstalls it. Publishes nothing: the installer is kept
+# as a workflow artifact.
+name: Rust Pelagic (Windows)
+
+on:
+  push:
+    paths: ['pelagic-rs/**', '.github/workflows/rust-windows.yml']
+  pull_request:
+    paths: ['pelagic-rs/**', '.github/workflows/rust-windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: pelagic-rs
+    env:
+      LLVM_MINGW_RELEASE: '20261202'
+      LLVM_MINGW_SHA256: 89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158
+      CARGO_TARGET_DIR: ${{ github.workspace }}\pelagic-rs\target-me
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: x86_64-w64-mingw32-clang
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: llvm-mingw
+        run: |
+          $name = "llvm-mingw-$env:LLVM_MINGW_RELEASE-ucrt-x86_64"
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_RELEASE/$name.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:LLVM_MINGW_SHA256) { throw 'llvm-mingw does not match its checksum' }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_ENV "LLVM_MINGW=$env:RUNNER_TEMP\$name"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\$name\bin"
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Test
+        run: cargo test --workspace --locked --target x86_64-pc-windows-gnullvm
+      - name: Build the release and the installer
+        run: ./packaging/build.ps1
+      - name: Start the built app
+        run: ./packaging/smoke.ps1 -Exe "$env:CARGO_TARGET_DIR\x86_64-pc-windows-gnullvm\release\pelagic.exe"
+      - name: Install, start and uninstall
+        run: ./packaging/smoke.ps1 -Setup (Get-ChildItem dist\PelagicProjectMantaSetup-*.exe).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pelagic-project-manta-setup
+          path: pelagic-rs/dist/*
+          if-no-files-found: error

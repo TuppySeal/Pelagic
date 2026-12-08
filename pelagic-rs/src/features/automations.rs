@@ -439,7 +439,7 @@ fn ask_ai(app: &mut App, name: &str, prompt: String) {
     };
     let key = ai::resolve_key(app.key_lookup()(&p.id).as_deref(), &p);
     if p.needs_key && key.is_empty() {
-        return say_later(app, delay, "Error", format!("{} has no API key yet. Add one in Settings.", p.name), "err");
+        return say_later(app, delay, "Error", format!("{} has no API key yet. Paste one in the AI panel (gear button) or in Settings → AI.", p.name), "err");
     }
     say_later(app, delay, "", format!("\u{201c}{name}\u{201d} matched \u{2014} asking {} once…", p.name), "step");
     let ui = app.ui();
@@ -549,8 +549,8 @@ fn confirm_answer(app: &mut App, yes: bool) {
     };
     if p.run != app.agent_run || app.agent.is_some() || !app.panel_state.busy {
         // the task was stopped (or another one started) meanwhile
-        for t in &app.tabs {
-            let _ = t.view.evaluate_script(pagejs::AGENT_BADGE_OFF);
+        for v in app.tabs.iter().filter_map(|t| t.view.as_ref()) {
+            let _ = v.evaluate_script(pagejs::AGENT_BADGE_OFF);
         }
         return;
     }
@@ -1029,10 +1029,15 @@ fn publish(app: &mut App) {
 fn push_page(app: &App, v: &Value) {
     let js = format!("window.pelagicUpdate && window.pelagicUpdate({})", script_json(v));
     for t in &app.tabs {
-        if t.url.contains("pelagic.localhost/automations") && !t.loading {
-            let _ = t.view.evaluate_script(&js);
+        if t.url.contains("pelagic.localhost/automations") && !t.loading && let Some(v) = &t.view {
+            let _ = v.evaluate_script(&js);
         }
     }
+}
+
+/// A run is working in this tab: it has to stay awake.
+pub fn uses_tab(app: &App, tab: u32) -> bool {
+    app.features.automations.runs.values().any(|r| r.host == Host::Tab(tab))
 }
 
 fn page_html() -> String {

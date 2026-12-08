@@ -93,9 +93,9 @@ impl App {
 
     /// A tab reached the callback: exchange the code, save the key, switch Pelagic AI to OpenRouter.
     pub fn openrouter_callback(&mut self, tab: u32, url: String) {
-        if let Some(i) = self.tabs.iter().position(|t| t.id == tab) {
+        if self.index_of(tab).is_some() {
             let home = self.home_url();
-            let _ = self.tabs[i].view.load_url(&home);
+            self.push_page(tab, &home);
         }
         let (code, verifier) = match take_code(&url) {
             Ok(v) => v,

@@ -17,6 +17,76 @@ pub fn is_sensitive(text: &str) -> bool {
     SENSITIVE.is_match(text)
 }
 
+/// What would receive a key press (pagejs::KEY_TARGET's reply).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct KeyTarget {
+    /// "field", "button" (anything pressed rather than typed into), "frame" (one that can't be looked into) or "page".
+    pub kind: String,
+    /// The field's or button's own words.
+    pub label: String,
+    /// The words on the button that Enter would press in this field's form ("" without one).
+    pub submit: String,
+    pub form: bool,
+    /// The form sends its contents (method=post).
+    pub post: bool,
+    pub search: bool,
+    /// A box for writing a message: several lines, or formatted text.
+    pub composer: bool,
+    /// The page, the element and what's in it, as one string: to see that nothing changed between question and answer.
+    pub state: String,
+}
+
+pub fn key_target(raw: Option<&str>) -> Option<KeyTarget> {
+    raw.and_then(|r| serde_json::from_str::<KeyTarget>(r).ok()).filter(|t| !t.kind.is_empty())
+}
+
+/// (is Enter, is Space, with Shift) for a key spec such as "Control+Enter".
+fn key_parts(spec: &str) -> (bool, bool, bool) {
+    let mut parts: Vec<String> = spec.split('+').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect();
+    let key = parts.pop().unwrap_or_default();
+    (key == "enter" || key == "return", key == "space" || spec == " ", parts.iter().any(|m| m == "shift"))
+}
+
+/// Could this key press send or submit something? (Then the page is asked what would receive it.)
+pub fn may_submit(spec: &str) -> bool {
+    let (enter, space, _) = key_parts(spec);
+    enter || space
+}
+
+/// Why the guard asks before `spec` goes to `target` (None: it needn't). `target` None: the page couldn't say.
+pub fn key_risk(spec: &str, target: Option<&KeyTarget>) -> Option<String> {
+    let (enter, space, shift) = key_parts(spec);
+    if !enter && !space {
+        return None;
+    }
+    let Some(t) = target else { return Some(format!("press {spec} (the page didn't say what has the keyboard)")) };
+    let name = take(&t.label, 60);
+    match t.kind.as_str() {
+        "frame" => Some(format!("press {spec} inside a frame Pelagic can't see into")),
+        "button" => is_sensitive(&t.label).then(|| format!("press {spec} on \"{name}\"")),
+        "field" if enter => {
+            let named = || format!("press {spec} in \"{name}\"");
+            if is_sensitive(&t.submit) {
+                Some(format!("{} (its button says \"{}\")", named(), take(&t.submit, 60)))
+            } else if t.search {
+                None // searching changes nothing
+            } else if t.composer {
+                (!shift).then(|| format!("{} (this may send what is written there)", named())) // Shift+Enter: a new line
+            } else if t.form && t.post {
+                Some(format!("{} (this sends the form)", named()))
+            } else {
+                is_sensitive(&t.label).then(named)
+            }
+        }
+        _ => None,
+    }
+}
+
+pub const CHANGED_SINCE_ASKED: &str = "The page changed after the user was asked, so nothing was done. Look at the page \
+    again before deciding what to do.";
+pub const DECLINED_ENTER: &str = "The text was typed, but the user declined pressing the key that could send it. Ask \
+    them how to proceed.";
 pub const DECLINED_ACTION: &str = "The user declined this action. Try another approach or ask them.";
 pub const DECLINED_CLICK: &str = "The user declined this click. Ask them how to proceed.";
 pub const NO_PASSWORDS: &str = "I never type passwords. Use ask_user so the user can enter it themselves.";
@@ -299,6 +369,33 @@ mod tests {
         for s in ["canvas", "Next", "Sender info", "Posting guidelines", "Search"] {
             assert!(!is_sensitive(s), "{s}");
         }
+    }
+
+    #[test]
+    fn keys_that_could_send_something() {
+        let field = |f: fn(&mut KeyTarget)| {
+            let mut t = KeyTarget { kind: "field".into(), label: "Name".into(), ..Default::default() };
+            f(&mut t);
+            t
+        };
+        assert!(may_submit("Enter") && may_submit("Control+Enter") && may_submit("space"));
+        assert!(!may_submit("Tab") && !may_submit("a") && !may_submit("Control+A"));
+        assert_eq!(key_risk("Enter", Some(&field(|_| {}))), None, "a plain field with no form");
+        assert!(key_risk("Enter", Some(&field(|t| { t.form = true; t.post = true; }))).unwrap().contains("sends the form"));
+        assert!(key_risk("Enter", Some(&field(|t| t.submit = "Place order".into()))).unwrap().contains("Place order"));
+        assert_eq!(key_risk("Enter", Some(&field(|t| { t.search = true; t.composer = true; }))), None, "a search box");
+        assert!(key_risk("Enter", Some(&field(|t| t.composer = true))).is_some(), "a message box");
+        assert!(key_risk("Control+Enter", Some(&field(|t| t.composer = true))).is_some());
+        assert_eq!(key_risk("Shift+Enter", Some(&field(|t| t.composer = true))), None, "a new line");
+        assert_eq!(key_risk("Space", Some(&field(|t| t.composer = true))), None, "a space is typed");
+        let button = |label: &str| KeyTarget { kind: "button".into(), label: label.into(), ..Default::default() };
+        assert!(key_risk("Space", Some(&button("Delete account"))).is_some());
+        assert_eq!(key_risk("Enter", Some(&button("Next"))), None);
+        assert!(key_risk("Enter", Some(&KeyTarget { kind: "frame".into(), ..Default::default() })).is_some());
+        assert_eq!(key_risk("Enter", Some(&KeyTarget { kind: "page".into(), ..Default::default() })), None);
+        assert!(key_risk("Enter", None).is_some(), "unknown: ask");
+        assert_eq!(key_target(Some(r#"{"kind":"button","label":"Go","state":"s"}"#)).unwrap().label, "Go");
+        assert_eq!(key_target(Some("{}")), None);
     }
 
     #[test]

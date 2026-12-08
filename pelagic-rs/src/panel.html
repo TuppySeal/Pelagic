@@ -5,7 +5,7 @@
 *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
 body{display:flex;flex-direction:column;border-left:1px solid var(--line)}
 select,input,textarea,button{font:inherit;color:var(--fg)}
-select,input[type=text]{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:4px 6px;min-width:0}
+select,input[type=text],input[type=password]{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:4px 6px;min-width:0}
 input[type=checkbox]{accent-color:var(--accent);margin:0;width:14px;height:14px}
 button{background:none;border:1px solid transparent;border-radius:6px;cursor:default}
 button:disabled{opacity:.4}
@@ -26,7 +26,9 @@ button:disabled{opacity:.4}
 #drawer.open{display:grid;gap:9px}
 .row{display:flex;align-items:center;gap:8px}
 .row>.k{width:76px;flex:none;color:var(--muted);font-size:12px}
-.row>input[type=text],.row>select{flex:1}
+.row>input[type=text],.row>input[type=password],.row>select{flex:1}
+.note{font-size:12px;color:var(--muted);margin:-5px 0 0 84px}
+.note a{color:var(--accent2);text-decoration:none;margin-left:4px} .note a:hover{text-decoration:underline}
 .checks{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--muted);font-size:12px}
 .checks label{display:flex;align-items:center;gap:6px}
 .checks label:hover{color:var(--fg)}
@@ -70,6 +72,11 @@ body.busy #send{display:none} body.busy #stop,body.waiting #stop{display:grid}
   <button class="icon" id="clear" title="New chat"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
 </div>
 <div id="drawer">
+  <div class="row" id="keyRow"><span class="k">API key</span>
+    <input type="password" id="key" spellcheck="false" autocomplete="off">
+    <button class="small" id="keySave" title="Save this key (encrypted, on this computer)">Save</button>
+  </div>
+  <div class="note" id="keyNote"><span id="keyText"></span><a href="#" id="keyRemove">Remove</a></div>
   <div class="row"><span class="k">Model</span><input type="text" id="model" spellcheck="false"></div>
   <div class="row" id="coreRow"><span class="k">Always-on</span>
     <input type="checkbox" id="coreOn" title="Send these instructions with every message">
@@ -79,6 +86,10 @@ body.busy #send{display:none} body.busy #stop,body.waiting #stop{display:grid}
   <div class="checks" id="opts">
     <label title="Send the text of the page you're on"><input type="checkbox" id="pagectx" checked> Read this page</label>
     <label title="Send only your message and the always-on instructions (fewer tokens)"><input type="checkbox" id="noctx"> No context</label>
+  </div>
+  <div class="checks" id="guards">
+    <label title="Agent: ask me before clicks or key presses that look irreversible or send something (buy, send, delete, post…). Applies from the next task."><input type="checkbox" id="guard" checked> Ask before risky actions</label>
+    <label title="Agent: ask me before every action. Applies from the next task."><input type="checkbox" id="confirmAll"> Ask before every action</label>
   </div>
   <a href="#" id="signin" title="Log in instead of pasting an API key">No API key? Sign in with OpenRouter</a>
 </div>
@@ -127,6 +138,25 @@ function status(text) {
 }
 function grow() { const i = $('in'); i.style.height = '22px'; i.style.height = Math.min(i.scrollHeight, 140) + 'px'; i.style.overflowY = i.scrollHeight > 140 ? 'auto' : 'hidden'; }
 
+// the selected provider's API key: where it comes from, never the key itself
+function showKey(k) {
+  const show = !!(k && k.needs);
+  $('keyRow').style.display = $('keyNote').style.display = show ? '' : 'none';
+  $('key').value = '';
+  if (!show) return;
+  const end = k.tail ? ' ••••' + k.tail : '';
+  $('key').placeholder = k.source === 'saved' ? 'Saved' + end + ' (paste to replace)' : 'Paste your ' + k.name + ' key';
+  $('keyText').textContent = {saved: 'Saved on this computer, encrypted.',
+    regular: 'Using the key saved in the regular Pelagic.',
+    env: 'Using the key in the ' + k.env + ' environment variable.',
+    none: 'No key yet. It is saved encrypted on this computer.'}[k.source];
+  $('keyRemove').style.display = k.source === 'saved' ? '' : 'none';
+}
+function saveKey() {
+  const key = $('key').value.trim(); if (!key) { $('key').focus(); return; }
+  $('key').value = ''; send('key_save', {id: $('prov').value, key});
+}
+
 window.panel = {
   init(s) {
     local = !!s.local; greeting = local ? s.local_help : s.greeting;
@@ -140,10 +170,12 @@ window.panel = {
     $('prov').value = s.selected; $('model').value = s.model || '';
     $('signin').style.display = ready || local ? 'none' : '';
     if (!ready && !local) $('drawer').classList.add('open');
+    showKey(local ? null : s.key);
     $('model').disabled = local; $('model').placeholder = local ? 'No AI, 0 tokens' : 'Default';
-    $('coreRow').style.display = $('opts').style.display = local ? 'none' : '';
+    $('coreRow').style.display = $('opts').style.display = $('guards').style.display = local ? 'none' : '';
     document.querySelector('.seg').style.display = local ? 'none' : '';
     $('noctx').checked = !!s.no_context; $('pagectx').disabled = !!s.no_context;
+    $('guard').checked = s.guard !== false; $('confirmAll').checked = !!s.confirm_all;
     $('coreSet').innerHTML = '';
     for (const n of s.core_sets) { const o = document.createElement('option'); o.value = n; o.textContent = n; $('coreSet').appendChild(o); }
     if (!s.core_sets.length) { const o = document.createElement('option'); o.textContent = 'None yet'; $('coreSet').appendChild(o); }
@@ -160,21 +192,25 @@ window.panel = {
     document.body.classList.toggle('busy', on); document.body.classList.toggle('waiting', waiting); status(st);
   },
   usage(text) { if (!busy) status(text); },
-  confirm(question) {
+  confirm(question, id) {
+    this.confirmOff();
     const d = add('Pelagic', question);
-    const row = document.createElement('div'); row.className = 'btns';
+    const row = document.createElement('div'); row.className = 'btns ask';
     for (const [label, yes] of [['Yes, do it', true], ['No', false]]) {
       const b = document.createElement('button'); b.textContent = label;
-      b.onclick = () => { row.remove(); send('confirm', {yes}); add('You', label, 'you'); };
+      b.onclick = () => { row.remove(); send('confirm', {id, yes}); add('You', label, 'you'); };
       row.appendChild(b);
     }
     d.appendChild(row); $('log').scrollTop = 1e9;
   },
+  confirmOff() { document.querySelectorAll('.btns.ask').forEach((r) => r.remove()); },
   focus() { $('in').focus(); },
 };
 $('prov').onchange = () => send('provider', {id: $('prov').value});
 $('model').onchange = () => send('model', {model: $('model').value.trim()});
 $('noctx').onchange = () => { $('pagectx').disabled = $('noctx').checked; send('no_context', {value: $('noctx').checked}); };
+$('guard').onchange = () => send('guard', {value: $('guard').checked});
+$('confirmAll').onchange = () => send('confirm_all', {value: $('confirmAll').checked});
 $('coreOn').onchange = () => send('core_enabled', {value: $('coreOn').checked});
 $('coreSet').onchange = () => send('core_pick', {name: $('coreSet').value});
 $('coreEdit').onclick = () => send('core_edit');
@@ -183,6 +219,9 @@ $('modeChat').onclick = () => setMode(false);
 $('modeAgent').onclick = () => setMode(true);
 $('clear').onclick = () => { send('clear'); showEmpty(); if (!busy) status(''); };
 $('signin').onclick = (e) => { e.preventDefault(); send('openrouter_signin'); };
+$('keySave').onclick = saveKey;
+$('key').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveKey(); } };
+$('keyRemove').onclick = (e) => { e.preventDefault(); send('key_remove', {id: $('prov').value}); };
 $('stop').onclick = () => send('stop');
 function go() {
   const text = $('in').value.trim(); if (!text || (busy && !waiting)) return;

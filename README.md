@@ -5,6 +5,8 @@
 Source and development instructions: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Claude's repository workflow is in [CLAUDE.md](CLAUDE.md). Download the Windows installer from [Releases](https://github.com/TuppySeal/Pelagic/releases).
 
 
+**Rust preview:** [Pelagic: Project Manta](pelagic-rs/README.md) is a rebuild in Rust for Windows, with its own [changelog](pelagic-rs/CHANGELOG.md), supported systems and notes on what it brings over from this version. The rest of this page is about the regular (Python) Pelagic.
+
 A real Chromium browser (Qt WebEngine) with a built-in AI assistant and browsing agent. Not a script driving someone else's browser: tabs, address bar, history, bookmarks, downloads, find, private windows, dev tools and PDF export are all native.
 
 ## Run

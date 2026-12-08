@@ -300,6 +300,12 @@ impl Pattern {
 
 // ------------------------------------------------------------------------------------------- rules
 
+/// A new list for a key of the rule maps. Most keys only ever get one entry, and a list that grows from nothing
+/// starts with room for several.
+fn one<T>() -> Vec<T> {
+    Vec::with_capacity(1)
+}
+
 /// Membership in a sorted, de-duplicated domain list (`$domain=` options can name hundreds of sites).
 #[inline]
 fn in_sorted(list: &[Box<str>], h: &str) -> bool {
@@ -405,6 +411,21 @@ impl FilterEngine {
         }
     }
 
+    /// Gives back the room left over from loading the lists. Call once everything has been added.
+    pub fn compact(&mut self) {
+        for set in [&mut self.block, &mut self.allow] {
+            set.domains.values_mut().flatten().for_each(Vec::shrink_to_fit);
+            set.index.values_mut().for_each(Vec::shrink_to_fit);
+            set.any.shrink_to_fit();
+            set.domains.shrink_to_fit();
+            set.index.shrink_to_fit();
+        }
+        self.cosmetic.values_mut().for_each(Vec::shrink_to_fit);
+        self.cosmetic.shrink_to_fit();
+        self.cosmetic_except.values_mut().for_each(FxHashSet::shrink_to_fit);
+        self.cosmetic_except.shrink_to_fit();
+    }
+
     pub fn add_line(&mut self, line: &str) {
         if line.is_empty() || line.starts_with('!') || line.starts_with('[') {
             return;
@@ -425,7 +446,7 @@ impl FilterEngine {
             }
             for h in hosts.split(',').map(str::trim).filter(|h| !h.is_empty()) {
                 if !h.starts_with('~') {
-                    self.cosmetic.entry(h.into()).or_default().push(sel.into());
+                    self.cosmetic.entry(h.into()).or_insert_with(one).push(sel.into());
                 }
             }
             return;
@@ -492,7 +513,7 @@ impl FilterEngine {
             if !has_opts {
                 target.domains.insert(host.into(), None);
             } else {
-                match target.domains.entry(host.into()).or_insert_with(|| Some(Vec::new())) {
+                match target.domains.entry(host.into()).or_insert_with(|| Some(one())) {
                     Some(list) => list.push(rule(None, include, exclude)),
                     None => {} // an option-less rule for this host already blocks everything
                 }
@@ -512,7 +533,7 @@ impl FilterEngine {
             }
         }
         match best {
-            Some(tok) => target.index.entry(tok.into()).or_default().push(r),
+            Some(tok) => target.index.entry(tok.into()).or_insert_with(one).push(r),
             None => target.any.push(r),
         }
         self.rules += 1;
@@ -713,6 +734,7 @@ impl FilterLists {
                 engine.add_text(&text);
             }
         }
+        engine.compact();
         engine
     }
 }

@@ -521,6 +521,26 @@ fn step_limit_done_and_stop() {
 }
 
 #[test]
+fn a_search_written_as_call_markup_runs_instead_of_being_shown() {
+    let mut a = started(settings());
+    let p = page();
+    let r = request(&mut a, &p);
+    let reply = "<invoke name=\"search\">\n<parameter name=\"query\">RTX 5090 under $1000</parameter>\n</invoke>";
+    let next = a.on_reply(r.generation, Ok(reply.into()), &p);
+    assert!(matches!(&next, Next::Act { step: Step::Search { query }, .. } if query == "RTX 5090 under $1000"),
+            "{next:?}");
+}
+
+#[test]
+fn cut_off_call_markup_is_retried_not_shown() {
+    let mut a = started(settings());
+    let p = page();
+    let r = request(&mut a, &p);
+    let next = a.on_reply(r.generation, Ok("<invoke name=\"search\">\n<parameter name=\"query\">RTX".into()), &p);
+    assert!(matches!(next, Next::Observe { .. }), "{next:?}");
+}
+
+#[test]
 fn repeated_action_warns_then_stops() {
     let mut a = started(settings());
     let p = page();
@@ -592,6 +612,18 @@ fn settings_from_store() {
     assert_eq!(s.max_steps, 12);
     let d = AgentSettings::from_store(&json!({}), &p);
     assert!(d.token_saver && d.max_steps == 30);
+    assert!(d.guard && !d.confirm_all, "the guard is on unless turned off");
+    assert!(!AgentSettings::from_store(&json!({"guard": false}), &p).guard);
+}
+
+#[test]
+fn keyboard_guard() {
+    let message = msg::KeyTarget { kind: "field".into(), label: "Message".into(), composer: true, ..Default::default() };
+    let on = Agent::new("t", AgentSettings { guard: true, ..settings() });
+    assert_eq!(on.needs_key_confirmation("Enter", Some(&message)).unwrap(),
+               "This could send or submit something.\n\nAllow: press Enter in \"Message\" (this may send what is written there)?");
+    assert_eq!(on.needs_key_confirmation("Tab", Some(&message)), None);
+    assert_eq!(Agent::new("t", settings()).needs_key_confirmation("Enter", Some(&message)), None);
 }
 
 // ------------------------------------------------------------ pagejs / prompt
@@ -613,7 +645,7 @@ fn no_script_declares_ipc() {
               pagejs::PREPARE_COORDINATE_CLICK, pagejs::CHECK_STATE, pagejs::TOGGLE_LAST, pagejs::RESOLVE_TARGET,
               pagejs::FALLBACK_CLICK, pagejs::TYPE_TEXT, pagejs::SELECT_OPTION, pagejs::SCROLL, pagejs::AGENT_BADGE,
               pagejs::AGENT_BADGE_OFF, pagejs::ELEMENT_RECT, pagejs::FOCUS_CLEAR, pagejs::READ_VALUE,
-              pagejs::INSERT_CHAR, pagejs::FOCUSED_FIELD, pagejs::PASTE_HTML, pagejs::CURSOR_MOVE,
+              pagejs::INSERT_CHAR, pagejs::FOCUSED_FIELD, pagejs::KEY_TARGET, pagejs::PASTE_HTML, pagejs::CURSOR_MOVE,
               pagejs::CURSOR_CLICK, pagejs::CAPTCHA] {
         assert!(!re.is_match(s));
     }

@@ -1,0 +1,6 @@
+# The compiler Pelagic is built and released with: rustup uses it in this folder. Crates are pinned by Cargo.lock
+# (build and test with --locked). Change the version here when moving to a newer Rust.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["x86_64-pc-windows-gnullvm"]

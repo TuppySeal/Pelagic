@@ -2,10 +2,13 @@
 //! its progress, speed and time left; Pause / Resume / Cancel while it runs, Open / Show in folder when done,
 //! Retry when it failed, was cancelled or the file is gone, and ✕ to forget it (the file stays). Search filters
 //! by name and URL; the footer has "Ask where to save each file", "Open Downloads folder" and "Clear list".
+//! Pause / Resume / Cancel and "Ask where to save" only show where the web engine can do them.
 //!
 //! ## IPC commands (`id` is [`Download::id`])
 //! - `{cmd:"download_pause", id}`, `{cmd:"download_resume", id}`, `{cmd:"download_cancel", id}`
+//! - `{cmd:"download_keep", id}`, `{cmd:"download_discard", id}` — the answer for a program ([`DownloadState::Confirm`])
 //! - `{cmd:"download_open", id}` — open the finished file.
+//! - `{cmd:"download_open_with", id}` — choose which app opens it.
 //! - `{cmd:"download_show", id}` — show it in its folder (Explorer `/select,`).
 //! - `{cmd:"download_retry", id}` — download `url` again (the page drops the old row; the new download
 //!   arrives through `pelagicUpdate`).
@@ -37,6 +40,10 @@ pub enum DownloadState {
     Failed,
     /// Finished, but the file has since been removed from the computer.
     Missing,
+    /// A program, waiting for Keep or Delete.
+    Confirm,
+    /// Waiting for the user to choose where to save it.
+    Asking,
 }
 
 /// One row of the downloads page. Deserializes from the Python `downloads_history` entries (`name`, `size`,
@@ -107,15 +114,16 @@ letter-spacing:.3px;overflow:hidden}
 .foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.foot label{display:flex;gap:8px;align-items:center;flex:1;color:#CDB7A8}
 "#;
 
-/// The downloads page: `downloads` newest first; `ask` is the "Ask where to save each file" setting.
-pub fn downloads_page(downloads: &[Download], ask: bool) -> String {
+/// The downloads page: `downloads` newest first; `ask` is the "Ask where to save each file" setting; `controls`:
+/// the web engine can pause, resume, cancel and be told where to save.
+pub fn downloads_page(downloads: &[Download], ask: bool, controls: bool) -> String {
     let body = r#"<div class="toolbar"><input class="search" id="q" type="search" placeholder="Search downloads" autocomplete="off"></div>
 <div id="list"></div>
-<div class="foot"><label><input type="checkbox" id="ask"> Ask where to save each file</label>
+<div class="foot"><label id="asklabel"><input type="checkbox" id="ask"> Ask where to save each file</label><span style="flex:1"></span>
 <button class="btn" id="folder">Open Downloads folder</button>
 <button class="btn" id="clear" title="Remove finished downloads from this list (the files stay)">Clear list</button></div>"#;
     let script = format!(
-        r#"var L={data};$('#ask').checked={ask};
+        r#"var L={data},C={controls};$('#ask').checked={ask};if(!C)$('#asklabel').style.display='none';
 function hs(n){{var u=['B','KB','MB','GB'];for(var i=0;i<4;i++){{if(n<1024||i===3)return i?n.toFixed(1)+' '+u[i]:Math.round(n)+' '+u[i];n/=1024;}}}}
 function ht(s){{s=Math.max(0,Math.floor(s));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min';return Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';}}
 function nameOf(d){{return d.file||(d.path||'').split(/[\\/]/).pop()||'download';}}
@@ -123,21 +131,27 @@ function ext(d){{var m=/\.([a-z0-9]{{1,4}})$/i.exec(nameOf(d));return m?m[1].toU
 function status(d){{var got=d.received||0,total=d.total||0;
  switch(d.state){{case 'running':var p=[total>0?hs(got)+' of '+hs(total):hs(got)];
    if(d.speed>0){{p.push(hs(d.speed)+'/s');if(total>0)p.push(ht((total-got)/d.speed)+' left');}}return p.join(' · ');
-  case 'paused':return 'Paused · '+hs(got)+(total>0?' of '+hs(total):'');
+  case 'paused':return (d.error?'Interrupted · '+d.error:'Paused')+' · '+hs(got)+(total>0?' of '+hs(total):'');
+  case 'asking':return 'Waiting for you to choose where to save it';
   case 'done':return ['Done',hs(total||got),d.host].filter(Boolean).join(' · ');
   case 'missing':return 'Removed from your computer';case 'cancelled':return 'Cancelled';
+  case 'confirm':return 'Keep this file? Programs can harm your computer. Keep it only if you trust where it came from.';
   default:return 'Failed'+(d.error?': '+d.error:'');}}}}
 function act(cmd,d){{pelagicIpc({{cmd:cmd,id:d.id}});}}
-function row(d){{var r=el('div','dl'),st=d.state,active=st==='running'||st==='paused';r.appendChild(el('div','fic',ext(d)));
+function going(st){{return st==='running'||st==='paused'||st==='asking'||st==='confirm';}}
+function width(d){{return Math.min(100,(d.received||0)*100/d.total)+'%';}}
+function row(d){{var r=el('div','dl'),st=d.state,active=going(st);r.setAttribute('data-id',d.id);r.appendChild(el('div','fic',ext(d)));
  var t=el('div','txt'),n=el('div','name'+(st==='missing'||st==='cancelled'?' gone':''),nameOf(d));n.title=d.path||'';t.appendChild(n);
  t.appendChild(el('div','st',status(d)));
- if(active){{var pr=el('div','prog'),i=el('i');if(d.total>0)i.style.width=Math.min(100,(d.received||0)*100/d.total)+'%';else pr.className+=' ind';pr.appendChild(i);t.appendChild(pr);}}
+ if(st==='running'||st==='paused'){{var pr=el('div','prog'),i=el('i');if(d.total>0)i.style.width=width(d);else pr.className+=' ind';pr.appendChild(i);t.appendChild(pr);}}
  else if(d.url){{var a=el('a','src',d.url);a.title=d.url;linkTo(a,d.url);t.appendChild(a);}}r.appendChild(t);
  var acts=el('div','acts');function b(label,cmd,tip,cls,after){{var x=el('button','btn'+(cls?' '+cls:''),label);if(tip)x.title=tip;
   x.addEventListener('click',function(){{act(cmd,d);if(after)after();}});acts.appendChild(x);}}
- if(st==='running'){{b('Pause','download_pause');b('Cancel','download_cancel');}}
+ if(st==='running'){{if(C){{b('Pause','download_pause');b('Cancel','download_cancel');}}}}
  else if(st==='paused'){{b('Resume','download_resume','','primary');b('Cancel','download_cancel');}}
- else if(st==='done'){{b('Open','download_open');b('Show in folder','download_show');}}
+ else if(st==='asking')b('Cancel','download_cancel');
+ else if(st==='confirm'){{b('Keep','download_keep');b('Delete','download_discard','Delete the file','primary',function(){{drop(d.id);}});}}
+ else if(st==='done'){{b('Open','download_open');b('Open with…','download_open_with','Choose which app opens it');b('Show in folder','download_show');}}
  else if(d.url)b('Retry','download_retry','Download it again','',function(){{drop(d.id);}});
  if(!active){{var x=el('button','x','✕');x.title='Remove from this list (the file stays)';x.addEventListener('click',function(){{act('download_remove',d);drop(d.id);}});acts.appendChild(x);}}
  r.appendChild(acts);return r;}}
@@ -149,13 +163,18 @@ function render(){{var q=$('#q').value.trim().toLowerCase(),list=$('#list');list
 $('#q').addEventListener('input',render);
 $('#ask').addEventListener('change',function(){{pelagicIpc({{cmd:'download_ask',value:this.checked}});}});
 $('#folder').addEventListener('click',function(){{pelagicIpc({{cmd:'downloads_open_folder'}});}});
-$('#clear').addEventListener('click',function(){{pelagicIpc({{cmd:'downloads_clear'}});L=L.filter(function(d){{return d.state==='running'||d.state==='paused';}});render();}});
+$('#clear').addEventListener('click',function(){{pelagicIpc({{cmd:'downloads_clear'}});L=L.filter(function(d){{return going(d.state);}});render();}});
+// a row that is only further along is brought up to date in place, so its buttons stay put under the pointer
+function moved(d,before){{var r=$('#list [data-id="'+d.id+'"]');if(!r||before.state!==d.state||(before.total>0)!==(d.total>0))return false;
+ r.querySelector('.st').textContent=status(d);var i=r.querySelector('.prog i');if(i&&d.total>0)i.style.width=width(d);return true;}}
 window.pelagicUpdate=function(u){{if(typeof u==='string')u=JSON.parse(u);if(!u)return;if(u.ask!==undefined)$('#ask').checked=!!u.ask;
- if(u.downloads)L=u.downloads;if(u.download){{var i=-1;L.forEach(function(d,j){{if(d.id===u.download.id)i=j;}});if(i>=0)L[i]=u.download;else L.unshift(u.download);}}
- if(u.downloads||u.download)render();}};
+ if(u.downloads){{L=u.downloads;render();}}
+ if(u.download){{var i=-1;L.forEach(function(d,j){{if(d.id===u.download.id)i=j;}});if(i<0){{L.unshift(u.download);render();return;}}
+  var before=L[i];L[i]=u.download;if(!moved(u.download,before))render();}}}};
 render();"#,
         data = js_data(downloads),
         ask = ask,
+        controls = controls,
     );
     library_shell(Library::Downloads, "Downloads", CSS, body, &script)
 }
@@ -195,12 +214,14 @@ mod tests {
             Download { id: 1, file: "big.iso".into(), state: DownloadState::Running, received: 10, total: 100, speed: 5.0, ..Default::default() },
             Download { id: 2, file: "<script>x.exe".into(), state: DownloadState::Done, ..Default::default() },
         ];
-        let html = downloads_page(&d, false);
+        let html = downloads_page(&d, false, true);
         assert!(html.contains("<title>Downloads</title>"));
         assert!(html.contains("$('#ask').checked=false"));
+        assert!(html.contains(",C=true;"));
+        assert!(downloads_page(&d, false, false).contains(",C=false;"));
         assert!(html.contains("\"state\":\"running\""));
         assert!(!html.contains("<script>x.exe"));
-        for cmd in ["download_pause", "download_resume", "download_cancel", "download_open", "download_show", "download_retry", "download_remove", "downloads_clear", "downloads_open_folder", "download_ask"] {
+        for cmd in ["download_pause", "download_resume", "download_cancel", "download_keep", "download_discard", "download_open", "download_open_with", "download_show", "download_retry", "download_remove", "downloads_clear", "downloads_open_folder", "download_ask"] {
             assert!(html.contains(cmd), "{cmd}");
         }
     }

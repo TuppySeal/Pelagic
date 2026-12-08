@@ -42,6 +42,7 @@ fn open_profile(folder: &std::path::Path) -> std::io::Result<()> {
     cmd.env("PELAGIC_HOME", folder);
     // engine switches (proxy, a DevTools port) belong to this process; the new one applies its own settings
     cmd.env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    crate::netproxy::clean_child(&mut cmd);
     cmd.spawn().map(|_| ())
 }
 

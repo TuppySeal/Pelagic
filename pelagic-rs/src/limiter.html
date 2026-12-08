@@ -1,0 +1,210 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Pelagic Limiter</title>
+<style>
+:root{--bg:#121c26;--card:#18242f;--fg:#e8eef4;--muted:#93a4b5;--accent:#F0782A;--accent2:#FFA45C;--line:#2b3b4c;--field:#0b131b;--bad:#e5645a}
+*{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;border-left:1px solid var(--line);user-select:none}
+button,select,input{font:inherit;color:var(--fg)}
+button{background:none;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:default;font-size:12px}
+button:hover:not(:disabled){background:#1f2e3b} button:disabled{opacity:.35}
+select{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:3px 6px;min-width:0}
+#top{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--line)}
+#top b{flex:1;font-size:14px}
+#close{border-color:transparent;color:var(--muted);font-size:16px;width:28px;height:26px;padding:0}
+#body{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;flex:none}
+.head{display:flex;align-items:center;gap:8px}
+.head b{flex:1;font-weight:600}
+.sw{appearance:none;width:34px;height:19px;border-radius:10px;background:#34465a;position:relative;margin:0;flex:none;cursor:default}
+.sw::before{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:2px;left:2px;transition:left .12s}
+.sw:checked{background:var(--accent)} .sw:checked::before{left:17px}
+.off .more{opacity:.5}
+.more{margin-top:8px;display:grid;gap:7px}
+.hint{color:var(--muted);font-size:12px}
+.hint.bad{color:var(--bad)}
+.hint:empty{display:none}
+input[type=range]{width:100%;margin:0;accent-color:var(--accent)}
+.row{display:flex;align-items:center;gap:8px}
+.row>.k{flex:1;color:var(--muted);font-size:12px}
+.row>.v{font-weight:600;font-variant-numeric:tabular-nums}
+.row>select{width:150px}
+label.check{display:flex;align-items:center;gap:7px;font-size:12px}
+label.check input{accent-color:var(--accent);margin:0;width:14px;height:14px}
+.meters{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.meter .k{color:var(--muted);font-size:12px}
+.meter .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.meter .of{color:var(--muted);font-size:11px;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{height:5px;border-radius:3px;background:var(--field);overflow:hidden;margin:3px 0 2px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+.bar.over i{background:var(--bad)}
+#tabs{display:grid;gap:2px;margin-top:6px}
+.tab{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line);min-width:0}
+.tab .name{flex:1;min-width:0}
+.tab .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .tab .t:hover{color:var(--accent2)}
+.tab .s{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .m{font-size:12px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.tab.asleep .t{color:var(--muted)}
+.tab button{flex:none}
+.tab .x{border-color:transparent;color:var(--muted);padding:2px 6px}
+#note{padding:0 12px 8px;color:var(--accent2);font-size:12px} #note:empty{display:none}
+</style></head><body>
+<div id="top"><b>Resource limiter</b><button id="close" title="Close (Esc)">&#215;</button></div>
+<div id="body">
+  <div class="card meters">
+    <div class="meter"><div class="k">Memory in use</div><div class="v" id="mem">–</div><div class="bar" id="memBar"><i></i></div><div class="of" id="memOf"></div></div>
+    <div class="meter"><div class="k">Processor</div><div class="v" id="cpu">–</div><div class="bar" id="cpuBar"><i></i></div><div class="of" id="cpuOf"></div></div>
+  </div>
+
+  <div class="card" id="ramCard">
+    <div class="head"><b>Memory limiter</b><input type="checkbox" class="sw" id="ramOn" aria-label="Memory limiter"></div>
+    <div class="more">
+      <div class="row"><span class="k">Limit</span><span class="v" id="ramVal"></span></div>
+      <input type="range" id="ramMb" min="256" max="16384" step="256" aria-label="Memory limit">
+      <label class="check"><input type="checkbox" id="ramHard"> Hard limit: also close tabs that play sound or were just used</label>
+      <div class="hint">When Pelagic goes over, tabs you aren't looking at are put to sleep, longest unused first. The tab on screen is never closed, so the limit can't go below what it needs.</div>
+      <div class="hint bad" id="stuck"></div>
+    </div>
+  </div>
+
+  <div class="card" id="cpuCard">
+    <div class="head"><b>Processor limiter</b><input type="checkbox" class="sw" id="cpuOn" aria-label="Processor limiter"></div>
+    <div class="more">
+      <div class="row"><span class="k">Web pages may use at most</span><span class="v" id="cpuVal"></span></div>
+      <input type="range" id="cpuPercent" min="5" max="95" step="5" aria-label="Processor limit">
+      <div class="hint">A share of your whole processor. Pages get slower when they reach it. Graphics and the toolbar aren't held, so the total above can read a little higher.</div>
+      <div class="hint bad" id="cpuError"></div>
+    </div>
+  </div>
+
+  <div class="card" id="netCard">
+    <div class="head"><b>Network limiter</b><input type="checkbox" class="sw" id="netOn" aria-label="Network limiter"></div>
+    <div class="more">
+      <div class="row"><span class="k">Download speed</span><select id="down"></select></div>
+      <div class="row"><span class="k">Upload speed</span><select id="up"></select></div>
+      <div class="hint">Each tab gets this speed for its page and for files downloaded from it. It isn't one total shared between tabs.</div>
+    </div>
+  </div>
+
+  <div class="card" id="sleepCard">
+    <div class="head"><b>Sleeping tabs</b><input type="checkbox" class="sw" id="sleepOn" aria-label="Sleeping tabs"></div>
+    <div class="more">
+      <div class="row"><span class="k">Put a tab to sleep after</span><select id="sleepMin"></select></div>
+      <div class="hint">A sleeping tab keeps its place and loads again when you open it. Tabs playing sound, downloading or with text you typed stay awake.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="head"><b>Tabs</b><button id="sleepAll">Sleep all background tabs</button></div>
+    <div id="tabs"></div>
+  </div>
+</div>
+<div id="note"></div>
+<script>
+const send = (cmd, x) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, x || {})));
+const $ = (id) => document.getElementById(id);
+const SPEEDS = [0, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000];
+const MINUTES = [5, 15, 30, 60, 120, 240];
+const size = (bytes) => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GB'
+  : bytes > 0 && bytes < 1048576 ? 'under 1 MB' : Math.round(bytes / 1048576) + ' MB';
+const mb = (n) => n >= 1024 ? (n / 1024).toFixed(n % 1024 ? 2 : 0) + ' GB' : n + ' MB';
+const speed = (kbps) => kbps === 0 ? 'Unlimited' : (kbps / 1000) + ' Mbit/s';
+let dragging = null, rows = new Map();
+
+function options(select, values, label, current) {
+  const all = values.includes(current) ? values : values.concat(current).sort((a, b) => a - b);
+  const key = all.join();
+  if (select.dataset.key !== key) {
+    select.dataset.key = key;
+    select.innerHTML = '';
+    for (const v of all) { const o = document.createElement('option'); o.value = v; o.textContent = label(v); select.appendChild(o); }
+  }
+  if (document.activeElement !== select) select.value = current;
+}
+function slider(id, value, out, text) {
+  const el = $(id);
+  if (dragging !== el) el.value = value;
+  $(out).textContent = text(+el.value);
+}
+function bar(id, share, over) { const b = $(id); b.firstChild.style.width = Math.max(0, Math.min(100, share * 100)) + '%'; b.classList.toggle('over', !!over); }
+
+function tabRow(id) {
+  const d = document.createElement('div'); d.className = 'tab';
+  d.innerHTML = '<div class="name"><div class="t"></div><div class="s"></div></div><div class="m"></div><button class="z">Sleep</button><button class="x" title="Close tab">&#215;</button>';
+  d.querySelector('.t').onclick = () => send('select', {id});
+  d.querySelector('.z').onclick = () => send('sleep', {id});
+  d.querySelector('.x').onclick = () => send('close_tab', {id});
+  d.dataset.id = id;
+  return d;
+}
+function showTabs(tabs) {
+  const list = $('tabs'), seen = new Set();
+  for (const t of tabs) {
+    seen.add(t.id);
+    let d = rows.get(t.id);
+    if (!d) { d = tabRow(t.id); rows.set(t.id, d); list.appendChild(d); }
+    d.className = 'tab ' + t.state;
+    d.dataset.memory = t.memory || 0;
+    d.querySelector('.t').textContent = t.title; d.querySelector('.t').title = t.title;
+    const status = {active: 'On screen', asleep: 'Asleep', paused: 'Paused', awake: 'Awake'}[t.state] + (t.why ? ' · ' + t.why : '');
+    d.querySelector('.s').textContent = status; d.querySelector('.s').title = status;
+    d.querySelector('.m').textContent = t.state === 'asleep' ? '0 MB' : t.memory ? size(t.memory) + (t.sharing > 1 ? ' ÷' + t.sharing : '') : '…';
+    d.querySelector('.m').title = t.sharing > 1 ? 'Memory of one process shared by ' + t.sharing + ' tabs' : "Memory of the tab's page";
+    const z = d.querySelector('.z');
+    z.style.visibility = t.state === 'asleep' || t.state === 'active' ? 'hidden' : '';
+    z.disabled = !!t.why;
+    z.title = t.why ? 'Stays awake: ' + t.why : 'Close its page to free memory; the tab stays';
+  }
+  for (const [id, d] of rows) if (!seen.has(id)) { d.remove(); rows.delete(id); }
+  // biggest first, but rows must not move away from under the mouse
+  if (!list.matches(':hover')) {
+    const order = [...rows.values()].sort((a, b) => b.dataset.memory - a.dataset.memory);
+    if (order.some((d, i) => list.children[i] !== d)) order.forEach(d => list.appendChild(d));
+  }
+}
+
+window.limiter = {
+  update(s) {
+    const l = s.limits;
+    $('mem').textContent = s.memory ? size(s.memory) : '–';
+    $('memOf').textContent = l.ramOn ? 'limit ' + mb(l.ramMb) : s.totalMemory ? 'of ' + size(s.totalMemory) : '';
+    bar('memBar', l.ramOn ? s.memory / (l.ramMb * 1048576) : s.totalMemory ? s.memory / s.totalMemory : 0, l.ramOn && s.memory > l.ramMb * 1048576);
+    $('cpu').textContent = s.cpu == null ? '–' : (s.cpu < 10 ? s.cpu.toFixed(1) : Math.round(s.cpu)) + ' %';
+    $('cpuOf').textContent = l.cpuOn && !s.cpuError ? 'limit ' + l.cpuPercent + ' %' : 'of all cores';
+    bar('cpuBar', (s.cpu || 0) / 100, false);
+
+    $('ramOn').checked = l.ramOn; $('ramCard').classList.toggle('off', !l.ramOn); $('ramHard').checked = l.ramHard;
+    $('ramMb').max = Math.max(1024, Math.min(65536, Math.floor((s.totalMemory || 17179869184) / 1048576 / 256) * 256), l.ramMb);
+    slider('ramMb', l.ramMb, 'ramVal', mb);
+    $('stuck').textContent = s.stuck ? 'Still over the limit: no other tab can be put to sleep right now.' : '';
+
+    $('cpuOn').checked = l.cpuOn; $('cpuCard').classList.toggle('off', !l.cpuOn);
+    slider('cpuPercent', l.cpuPercent, 'cpuVal', v => v + ' %');
+    $('cpuError').textContent = s.cpuError ? 'Unavailable: ' + s.cpuError : '';
+
+    $('netOn').checked = l.netOn; $('netCard').classList.toggle('off', !l.netOn);
+    options($('down'), SPEEDS, speed, l.down); options($('up'), SPEEDS, speed, l.up);
+
+    $('sleepOn').checked = s.sleep.on; $('sleepCard').classList.toggle('off', !s.sleep.on);
+    options($('sleepMin'), MINUTES, v => v < 60 ? v + ' minutes' : v === 60 ? '1 hour' : (v / 60) + ' hours', s.sleep.minutes);
+
+    showTabs(s.tabs);
+    $('note').textContent = s.note || '';
+  },
+};
+const set = (key, value) => send('set', {key, value});
+for (const [id, key] of [['ramOn', 'limit_ram_on'], ['ramHard', 'limit_ram_hard'], ['cpuOn', 'limit_cpu_on'], ['netOn', 'limit_net_on'], ['sleepOn', 'tab_sleep']])
+  $(id).onchange = () => set(key, $(id).checked);
+for (const [id, key] of [['down', 'limit_net_down'], ['up', 'limit_net_up'], ['sleepMin', 'tab_sleep_minutes']])
+  $(id).onchange = () => { $(id).blur(); set(key, +$(id).value); };
+for (const [id, key, out, text] of [['ramMb', 'limit_ram_mb', 'ramVal', mb], ['cpuPercent', 'limit_cpu_percent', 'cpuVal', v => v + ' %']]) {
+  $(id).oninput = () => { dragging = $(id); $(out).textContent = text(+$(id).value); };
+  $(id).onchange = () => { dragging = null; set(key, +$(id).value); };
+}
+$('sleepAll').onclick = () => send('sleep_all');
+$('close').onclick = () => send('close');
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l')) { e.preventDefault(); send('close'); }
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+send('ready');
+</script></body></html>

@@ -5,7 +5,7 @@
 //! - "window": a small separate Downloads window (like the Python Pelagic's downloads window).
 //! The toolbar's downloads button and Ctrl+J follow the same setting.
 
-use crate::{App, Ev, chrome_rect_with, pages_glue};
+use crate::{App, DownloadItem, Ev, chrome_rect_with, pages_glue};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopWindowTarget;
 use tao::window::{Window, WindowBuilder, WindowId};
@@ -41,7 +41,9 @@ impl App {
                 // reuse an open downloads tab instead of piling up new ones
                 if let Some(i) = self.tabs.iter().position(|t| t.url.starts_with(&format!("{}downloads", crate::store::INTERNAL_PREFIX))) {
                     self.select(i);
-                    let _ = self.tabs[i].view.reload();
+                    if let Some(v) = &self.tabs[i].view {
+                        let _ = v.reload();
+                    }
                 } else {
                     self.open("pelagic://downloads", true);
                 }
@@ -49,10 +51,12 @@ impl App {
             "window" => {
                 if let Some(w) = &self.downloads_window {
                     let _ = w.view.reload();
-                    if !started {
-                        w.window.set_focus();
+                    if !crate::test_offscreen() {
+                        if !started {
+                            w.window.set_focus();
+                        }
+                        w.window.set_visible(true);
                     }
-                    w.window.set_visible(true);
                 } else {
                     self.want_downloads_window = true; // made in the event loop, which owns the window target
                 }
@@ -107,11 +111,37 @@ impl App {
 
     /// Downloads changed: refresh whatever is showing them.
     pub fn refresh_downloads_views(&self) {
+        // load the page again by address: "reload" right after the view was made would reload its empty first page
+        // and leave the bubble blank (a small file finishes that fast)
         if let Some(o) = &self.overlay {
-            let _ = o.reload();
+            let _ = o.load_url(&format!("{}downloads-mini", crate::store::INTERNAL_PREFIX));
         }
         if let Some(w) = &self.downloads_window {
-            let _ = w.view.reload();
+            let _ = w.view.load_url(&format!("{}downloads", crate::store::INTERNAL_PREFIX));
+        }
+    }
+
+    /// Downloads `ids` got further: update their rows where they are, without loading anything again.
+    pub fn push_download_progress(&self, ids: &[u32]) {
+        let (short, full) = {
+            let Ok(d) = self.downloads.lock() else { return };
+            let short: Vec<(u32, String, i64)> = d.iter().filter(|i| ids.contains(&i.id))
+                .map(|i| (i.id, mini_status(i).0, percent(i))).collect();
+            let full: String = pages_glue::download_rows(&d).iter().filter(|r| ids.iter().any(|i| u64::from(*i) == r.id))
+                .map(|r| format!("window.pelagicUpdate&&pelagicUpdate({});", serde_json::json!({ "download": r }))).collect();
+            (short, full)
+        };
+        if let Some(o) = &self.overlay {
+            let _ = o.evaluate_script(&format!("window.dlProgress&&dlProgress({})", serde_json::json!(short)));
+        }
+        if let Some(w) = &self.downloads_window {
+            let _ = w.view.evaluate_script(&full);
+        }
+        let page = format!("{}downloads", crate::store::INTERNAL_PREFIX);
+        for t in self.tabs.iter().filter(|t| t.url.starts_with(&page) && !t.loading) {
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script(&full);
+            }
         }
     }
 
@@ -122,16 +152,11 @@ impl App {
             return;
         }
         let mut wb = WindowBuilder::new()
-            .with_title("Downloads - Pelagic")
+            .with_title(format!("Downloads - {}", crate::APP_NAME))
             .with_inner_size(LogicalSize::new(560.0, 520.0))
             .with_min_inner_size(LogicalSize::new(360.0, 260.0));
-        if std::env::var("PELAGIC_TEST_OFFSCREEN").is_ok_and(|v| !v.is_empty() && v != "0") {
-            wb = wb.with_position(LogicalPosition::new(-32000.0, -32000.0)).with_focused(false);
-            #[cfg(windows)]
-            {
-                use tao::platform::windows::WindowBuilderExtWindows;
-                wb = wb.with_skip_taskbar(true);
-            }
+        if crate::test_offscreen() {
+            wb = crate::hidden_for_tests(wb);
         }
         #[cfg(windows)]
         {
@@ -141,6 +166,9 @@ impl App {
             }
         }
         let Ok(window) = wb.build(target) else { return };
+        if crate::test_offscreen() {
+            crate::show_off_screen(&window);
+        }
         let store = self.store.clone();
         let downloads = self.downloads.clone();
         let p = self.proxy.clone();
@@ -174,28 +202,61 @@ impl App {
 /// IPC from the bubble or the Downloads window arrives as this "tab" (no real tab has id 0).
 pub const OVERLAY_TAB: u32 = 0;
 
-/// The bubble's page (pelagic://downloads-mini): the latest downloads with Open / Show in folder.
-pub fn mini_page(items: &[crate::DownloadItem]) -> String {
+/// What a row of the bubble says under the file's name, and how it is coloured.
+fn mini_status(d: &DownloadItem) -> (String, &'static str) {
+    let size = |n: u64| pages::human_size(n as f64);
+    let so_far = if d.total > 0 { format!("{} of {}", size(d.received), size(d.total)) } else { size(d.received) };
+    let why = if d.error.is_empty() { String::new() } else { format!(" · {}", d.error) };
+    match d.state.as_str() {
+        "downloading" if d.speed > 0.0 => (format!("Downloading… {so_far} · {}/s", pages::human_size(d.speed)), "run"),
+        "downloading" => (format!("Downloading… {so_far}"), "run"),
+        // stopped by something other than the user, and able to carry on
+        "paused" if !d.error.is_empty() => (format!("Interrupted{why} · {so_far}"), "ask"),
+        "paused" => (format!("Paused · {so_far}"), "ask"),
+        "asking" => ("Waiting for you to choose where to save it".into(), "ask"),
+        "confirm" => ("Keep this file? Programs can harm your computer.".into(), "ask"),
+        "failed" => (format!("Failed{why}"), "bad"),
+        "cancelled" => ("Cancelled".into(), "bad"),
+        _ => match std::fs::metadata(&d.path) {
+            Ok(m) => (format!("Done · {}", size(m.len())), "ok"),
+            Err(_) => ("Deleted".into(), "bad"),
+        },
+    }
+}
+
+/// How far along, 0 to 100; -1 when the size isn't known.
+fn percent(d: &DownloadItem) -> i64 {
+    if d.total == 0 { -1 } else { (d.received.min(d.total) as u128 * 100 / d.total as u128) as i64 }
+}
+
+fn mini_buttons(d: &DownloadItem, done: bool) -> String {
+    let b = |command: &str, label: &str| format!("<button data-c={command} data-id={}>{label}</button>", d.id);
+    match d.state.as_str() {
+        "downloading" if crate::downloads::CONTROLS => b("download_pause", "Pause") + &b("download_cancel", "Cancel"),
+        "paused" => b("download_resume", "Resume") + &b("download_cancel", "Cancel"),
+        "asking" => b("download_cancel", "Cancel"),
+        "confirm" => b("download_keep", "Keep") + &b("download_discard", "Delete"),
+        "failed" | "cancelled" => b("download_retry", "Retry"),
+        _ if done => b("download_open", "Open") + &b("download_open_with", "Open with…")
+            + &format!("<button data-c=download_show data-id={} title=\"Show in folder\">Folder</button>", d.id),
+        _ => String::new(),
+    }
+}
+
+/// The bubble's page (pelagic://downloads-mini): the latest downloads and what can be done with them.
+pub fn mini_page(items: &[DownloadItem]) -> String {
     let esc = pages::escape;
-    let rows: String = items.iter().rev().take(6).map(|d| {
+    let rows: String = items.iter().rev().filter(|d| d.state != "discarding").take(6).map(|d| {
         let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| d.url.clone());
-        let exists = std::path::Path::new(&d.path).exists();
-        let (state, cls) = match d.state.as_str() {
-            "downloading" => ("Downloading…", "run"),
-            "failed" => ("Failed", "bad"),
-            _ if !exists => ("Deleted", "bad"),
-            _ => ("Done", "ok"),
+        let (state, cls) = mini_status(d);
+        let bar = match d.state.as_str() {
+            "downloading" | "paused" => format!("<div class=prog><i style=\"width:{}%\"></i></div>", percent(d).max(0)),
+            _ => String::new(),
         };
-        let size = std::fs::metadata(&d.path).map(|m| pages::human_size(m.len() as f64)).unwrap_or_default();
-        let buttons = if d.state == "done" && exists {
-            format!("<button data-c=download_open data-id={id}>Open</button><button data-c=download_show data-id={id}>Show in folder</button>", id = d.id)
-        } else if d.state == "failed" {
-            format!("<button data-c=download_retry data-id={}>Retry</button>", d.id)
-        } else { String::new() };
-        format!("<div class=row><div class=icon>{ic}</div><div class=txt><div class=n title=\"{t}\">{n}</div>\
-                 <div class=\"s {cls}\">{state}{sz}</div></div><div class=b>{buttons}</div></div>",
-                ic = if cls == "run" { "<span class=spin></span>" } else { "&#11015;" },
-                t = esc(&d.path), n = esc(&name), sz = if size.is_empty() || cls != "ok" { String::new() } else { format!(" · {size}") })
+        format!("<div class=row data-id={id}><div class=icon>{ic}</div><div class=txt><div class=n title=\"{t}\">{n}</div>\
+                 <div class=\"s {cls}\">{state}</div>{bar}</div><div class=b>{buttons}</div></div>",
+                id = d.id, ic = if cls == "run" { "<span class=spin></span>" } else { "&#11015;" },
+                t = esc(&d.path), n = esc(&name), state = esc(&state), buttons = mini_buttons(d, cls == "ok"))
     }).collect();
     let body = if rows.is_empty() { "<div class=empty>No downloads yet.</div>".to_string() } else { rows };
     format!(r#"<!doctype html><html><head><meta charset=utf-8><title>Downloads</title><style>
@@ -204,11 +265,13 @@ body{{border:1px solid #2f3547;border-radius:10px;box-sizing:border-box;display:
 header{{display:flex;align-items:center;padding:10px 12px 6px;font-weight:600;font-size:14px}}
 header span{{flex:1}} a{{color:#FFA45C;text-decoration:none;font-weight:400;cursor:pointer}} a:hover{{text-decoration:underline}}
 #list{{flex:1;overflow:auto;padding:0 6px 8px}}
-.row{{display:flex;gap:10px;align-items:center;padding:7px 6px;border-radius:8px}} .row:hover{{background:#252935}}
+.row{{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:7px 6px;border-radius:8px}} .row:hover{{background:#252935}}
 .icon{{width:28px;height:28px;border-radius:8px;background:#14161c;display:grid;place-items:center;color:#c9cfdb;flex:none}}
 .txt{{flex:1;min-width:0}} .n{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.s{{font-size:12px;color:#8b91a3}} .s.bad{{color:#e0605a}} .s.run{{color:#FFA45C}}
-.b{{display:flex;gap:4px;flex:none}}
+.s{{font-size:12px;color:#8b91a3}} .s.bad{{color:#e0605a}} .s.run,.s.ask{{color:#FFA45C}}
+.prog{{height:4px;border-radius:2px;background:#14161c;margin-top:5px;overflow:hidden}}
+.prog i{{display:block;height:100%;background:#F0782A;transition:width .4s}}
+.b{{display:flex;gap:4px;flex:0 0 100%;padding-left:38px;box-sizing:border-box}} .b:empty{{display:none}}
 button{{background:#232734;border:1px solid #2f3547;color:#e6e8ee;border-radius:7px;padding:3px 8px;font:12px "Segoe UI",sans-serif}}
 button:hover{{background:#2a2d35;border-color:#3a3e4a}}
 .empty{{color:#8b91a3;padding:24px;text-align:center}}
@@ -218,6 +281,8 @@ button:hover{{background:#2a2d35;border-color:#3a3e4a}}
 <script>
 const send=(cmd,x)=>window.ipc.postMessage(JSON.stringify(Object.assign({{cmd}},x||{{}})));
 document.querySelectorAll('button[data-c]').forEach(b=>b.addEventListener('click',()=>send(b.dataset.c,{{id:Number(b.dataset.id)}})));
+window.dlProgress=rows=>rows.forEach(([id,text,pct])=>{{const r=document.querySelector('.row[data-id="'+id+'"]');if(!r)return;
+r.querySelector('.s').textContent=text;const i=r.querySelector('.prog i');if(i&&pct>=0)i.style.width=pct+'%';}});
 document.getElementById('all').addEventListener('click',()=>{{send('open',{{url:'pelagic://downloads',new_tab:true}});send('overlay_close');}});
 // closes when you click anywhere else (the bubble loses focus) or press Esc
 window.addEventListener('blur',()=>send('overlay_close'));

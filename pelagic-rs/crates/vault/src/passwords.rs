@@ -388,17 +388,22 @@ impl PasswordStore {
     }
 }
 
-/// Overwrite then delete a temporary export so the plaintext does not linger on disk.
-pub fn shred(path: impl AsRef<Path>) {
+/// Overwrite then delete a temporary export so the plaintext does not linger on disk. An error means the file is
+/// still there.
+pub fn shred(path: impl AsRef<Path>) -> std::io::Result<()> {
     let path = path.as_ref();
-    if let Ok(meta) = fs::metadata(path) {
-        if let Ok(mut f) = fs::OpenOptions::new().write(true).open(path) {
-            use std::io::Write;
-            let _ = f.write_all(&vec![0u8; meta.len() as usize]);
-            let _ = f.sync_all();
-        }
+    // overwriting is a precaution (a disk may keep old blocks anyway); what has to succeed is the removal
+    if let Ok(meta) = fs::metadata(path)
+        && let Ok(mut f) = fs::OpenOptions::new().write(true).open(path)
+    {
+        use std::io::Write;
+        let _ = f.write_all(&vec![0u8; meta.len() as usize]);
+        let _ = f.sync_all();
     }
-    let _ = fs::remove_file(path);
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Import from Google Password Manager: open [`GOOGLE_EXPORT_URL`] after [`GoogleImport::start`]; for every

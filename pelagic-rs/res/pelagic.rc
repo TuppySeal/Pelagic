@@ -10,9 +10,9 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Pelagic"
-      VALUE "FileDescription", "Pelagic"
+      VALUE "FileDescription", "Pelagic: Project Manta"
       VALUE "FileVersion", "0.1.2"
-      VALUE "ProductName", "Pelagic"
+      VALUE "ProductName", "Pelagic: Project Manta"
       VALUE "ProductVersion", "0.1.2"
       VALUE "OriginalFilename", "pelagic.exe"
     END

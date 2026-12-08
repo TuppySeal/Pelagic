@@ -8,6 +8,7 @@ use agent::pagejs::{self, call};
 use agent::{ActionResult, Agent, AgentSettings, ClickAt, Next, Observation, Observed, PageState, Step, TabId, TabView, Target, TextFormat, Think};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[derive(Debug)]
@@ -20,9 +21,15 @@ pub enum AgentEv {
     /// A label target was resolved to an element id (or -1).
     Resolved { tab: TabId, step: Step, label: String, idx: i64 },
     /// PREPARE_CLICK / PREPARE_COORDINATE_CLICK came back.
-    ClickReady { tab: TabId, step: Step, element: Option<i64>, raw: Option<String>, confirmed: bool },
-    /// The user answered a confirmation for this step.
-    Confirmed { tab: TabId, step: Step, yes: bool },
+    ClickReady { tab: TabId, step: Step, element: Option<i64>, raw: Option<String>, approval: Approval },
+    /// The short pause before a planned step is over.
+    Go { tab: TabId, step: Step },
+    /// The user answered a confirmation.
+    Confirmed { pending: Box<Pending>, yes: bool },
+    /// A type step's text is in (Ok: what to report), or didn't get there.
+    Typed { tab: TabId, submit: bool, result: Result<String, String> },
+    /// KEY_TARGET came back: what the key would reach. `typed`: the key ends a type step.
+    KeyReady { tab: TabId, key: String, done: String, typed: bool, raw: Option<String>, approval: Approval },
     /// Poll whether `tab` is still loading.
     SettlePoll { tab: TabId, waited_ms: u64 },
     /// The page has settled: ask the agent what's next.
@@ -33,6 +40,38 @@ pub enum AgentEv {
     /// The screenshot for this observation (base64 PNG), or None.
     Shot { obs: Box<Observation>, png: Option<String> },
 }
+
+/// What the user's "Yes" covers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Approval {
+    /// Nobody was asked.
+    None,
+    /// "Ask before every action": the action as the agent described it, not what it turns out to touch.
+    Action,
+    /// The user was told what would be clicked, or what would receive the key: only that.
+    Target(String),
+}
+
+#[derive(Debug)]
+pub enum Act {
+    Step(Step),
+    /// A key press; `typed`: it ends a type step, whose text is already in the page.
+    Key { key: String, done: String, typed: bool },
+}
+
+/// A question on the panel, and exactly what it was asked about. Its answer is good for nothing else.
+#[derive(Debug)]
+pub struct Pending {
+    /// The buttons under the question carry this, so old ones answer nothing.
+    id: u64,
+    tab: TabId,
+    act: Act,
+    approval: Approval,
+    /// The tab's page when the question was put (see App::page_mark).
+    page: (u64, String),
+}
+
+const CHANGED_NOTE: &str = "That page changed after I asked, so I didn't go ahead.";
 
 /// Widest screenshot sent to the model, in pixels (Python `grab_png_b64(max_width=1024)`).
 const SHOT_MAX_WIDTH: f64 = 1024.0;
@@ -145,7 +184,14 @@ impl App {
     }
 
     fn tab_view(&self, tab: TabId) -> Option<&wry::WebView> {
-        self.tabs.iter().find(|t| t.id as TabId == tab).map(|t| &t.view)
+        self.tabs.iter().find(|t| t.id as TabId == tab).and_then(|t| t.view.as_ref())
+    }
+
+    /// The agent is about to work in a tab: a sleeping one loads again (the page then settles as after any load).
+    fn wake_for_agent(&mut self, tab: TabId) {
+        if let Some(i) = self.tabs.iter().position(|t| t.id as TabId == tab) {
+            self.wake(i);
+        }
     }
 
     fn agent_send(&self, ev: AgentEv) {
@@ -197,7 +243,7 @@ impl App {
         drop(store);
         let key = ai::resolve_key(self.key_lookup()(&provider.id).as_deref(), &provider);
         if provider.needs_key && key.is_empty() {
-            self.panel_js("say", &[json!("Pelagic"), json!(format!("{} has no API key yet. Add one in Settings.", provider.name)), json!("err")]);
+            self.panel_js("say", &[json!("Pelagic"), json!(format!("{} has no API key yet. Paste one under the gear button above, or in Settings → AI.", provider.name)), json!("err")]);
             return;
         }
         self.agent_run += 1;
@@ -235,6 +281,7 @@ impl App {
                 if select {
                     self.select_id(tab);
                 }
+                self.wake_for_agent(tab);
                 if let Some(v) = self.tab_view(tab) {
                     let _ = v.evaluate_script(pagejs::AGENT_BADGE);
                 }
@@ -244,12 +291,11 @@ impl App {
             Next::Act { tab, step, confirm, delay_ms } => {
                 self.select_id(tab);
                 if let Some(question) = confirm {
-                    self.pending_confirm = Some((tab, step));
-                    self.panel_js("confirm", &[json!(question)]);
+                    self.ask_to_confirm(tab, Act::Step(step), Approval::Action, question);
                 } else if delay_ms > 0 {
-                    self.agent_later(delay_ms, AgentEv::Confirmed { tab, step, yes: true });
+                    self.agent_later(delay_ms, AgentEv::Go { tab, step });
                 } else {
-                    self.execute(tab, step, false);
+                    self.execute(tab, step, Approval::None);
                 }
             }
             Next::Settle { tab } => self.agent_later(450, AgentEv::SettlePoll { tab, waited_ms: 0 }),
@@ -261,8 +307,8 @@ impl App {
                 self.panel_js("busy", &[json!(false), json!("Waiting for your reply: type it below and press Enter.")]);
             }
             Next::Finish(f) => {
-                for t in &self.tabs {
-                    let _ = t.view.evaluate_script(pagejs::AGENT_BADGE_OFF);
+                for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
+                    let _ = v.evaluate_script(pagejs::AGENT_BADGE_OFF);
                 }
                 let usage = self.agent_provider.as_ref().map(|(_, _, m)| m.summary()).unwrap_or_default();
                 if f.status != agent::Status::Stopped || !f.message.is_empty() {
@@ -271,6 +317,7 @@ impl App {
                 }
                 self.agent = None;
                 self.pending_confirm = None;
+                self.panel_js("confirmOff", &[]);
                 self.panel_state.busy = false;
                 self.panel_js("busy", &[json!(false), json!(usage)]);
             }
@@ -348,12 +395,40 @@ impl App {
                 self.drive(next);
             }
             AgentEv::Wake(next) => self.drive(*next),
-            AgentEv::Confirmed { tab, step, yes } => {
-                if yes {
-                    self.execute(tab, step, true);
-                } else {
+            AgentEv::Go { tab, step } => self.execute(tab, step, Approval::None),
+            AgentEv::Confirmed { pending, yes } => {
+                let Pending { tab, act, approval, page: asked_on, .. } = *pending;
+                if !yes {
+                    if matches!(act, Act::Key { typed: true, .. }) {
+                        return self.agent_result(ActionResult::failed(msg::DECLINED_ENTER));
+                    }
                     let next = self.agent.as_mut().unwrap().declined(&page);
-                    self.drive(next);
+                    return self.drive(next);
+                }
+                if self.page_mark(tab).as_ref() != Some(&asked_on) {
+                    return self.changed_since_asked();
+                }
+                self.select_id(tab); // it happens where the user can see it
+                match act {
+                    Act::Step(step) => self.execute(tab, step, approval),
+                    Act::Key { key, done, typed } => self.press_for_agent(tab, key, done, typed, approval),
+                }
+            }
+            AgentEv::Typed { tab, submit, result } => match result {
+                Ok(done) if submit => self.press_for_agent(tab, "Enter".into(), done, true, Approval::None),
+                Ok(done) => self.agent_result(ActionResult::settled(done)),
+                Err(e) => self.agent_result(ActionResult::failed(e)),
+            },
+            AgentEv::KeyReady { tab, key, done, typed, raw, approval } => {
+                let target = msg::key_target(raw.as_deref());
+                let seen = target.as_ref().map(|t| t.state.clone()).unwrap_or_default();
+                match approval {
+                    Approval::Target(shown) if shown != seen => self.changed_since_asked(),
+                    Approval::Target(_) => self.send_key(tab, &key, done),
+                    _ => match self.agent.as_ref().unwrap().needs_key_confirmation(&key, target.as_ref()) {
+                        Some(q) => self.ask_to_confirm(tab, Act::Key { key, done, typed }, Approval::Target(seen), q),
+                        None => self.send_key(tab, &key, done),
+                    },
                 }
             }
             AgentEv::Resolved { tab, step, label, idx } => {
@@ -366,18 +441,22 @@ impl App {
                     Step::Select { value, .. } => Step::Select { target: Target::Id(idx), value },
                     other => other,
                 };
-                self.execute(tab, step, false);
+                self.execute(tab, step, Approval::None);
             }
-            AgentEv::ClickReady { tab, step, element, raw, confirmed } => {
+            AgentEv::ClickReady { tab, step, element, raw, approval } => {
                 let info = match msg::click_info(raw.as_deref()) {
                     Ok(i) => i,
                     Err(e) => return self.agent_result(ActionResult::failed(e)),
                 };
-                if !confirmed {
-                    if let Some(q) = self.agent.as_ref().unwrap().needs_confirmation(&step, Some(&info.label)) {
-                        self.pending_confirm = Some((tab, step));
-                        self.panel_js("confirm", &[json!(q)]);
-                        return;
+                let target = format!("{}|{}", info.kind, info.label);
+                match approval {
+                    Approval::Target(shown) if shown != target => return self.changed_since_asked(),
+                    Approval::Target(_) => {}
+                    // (a "yes" to the action alone didn't cover what it turns out to click)
+                    _ => {
+                        if let Some(q) = self.agent.as_ref().unwrap().needs_confirmation(&step, Some(&info.label)) {
+                            return self.ask_to_confirm(tab, Act::Step(step), Approval::Target(target), q);
+                        }
                     }
                 }
                 let text = match msg::click_text(&info, element) {
@@ -437,14 +516,53 @@ impl App {
         self.drive(next);
     }
 
-    pub fn agent_confirm(&mut self, yes: bool) {
-        if let Some((tab, step)) = self.pending_confirm.take() {
-            self.agent_send(AgentEv::Confirmed { tab, step, yes });
+    /// A button under the question numbered `id` was pressed.
+    pub fn agent_confirm(&mut self, id: u64, yes: bool) {
+        if self.pending_confirm.as_ref().is_some_and(|p| p.id == id)
+            && let Some(p) = self.pending_confirm.take()
+        {
+            self.agent_send(AgentEv::Confirmed { pending: Box::new(p), yes });
         }
     }
 
+    /// Which page a tab has: how many it has loaded, and its address. None: the tab is gone or asleep.
+    fn page_mark(&self, tab: TabId) -> Option<(u64, String)> {
+        self.tabs.iter().find(|t| t.id as TabId == tab && t.view.is_some()).map(|t| (t.loads, t.url.clone()))
+    }
+
+    fn ask_to_confirm(&mut self, tab: TabId, act: Act, approval: Approval, question: String) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let Some(page) = self.page_mark(tab) else {
+            return self.agent_result(ActionResult::failed("The tab is gone."));
+        };
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.pending_confirm = Some(Pending { id, tab, act, approval, page });
+        if !self.panel_open {
+            self.toggle_panel(); // the question has to be seen
+        }
+        self.panel_js("confirm", &[json!(question), json!(id)]);
+    }
+
+    fn changed_since_asked(&mut self) {
+        self.panel_js("say", &[json!("Pelagic"), json!(CHANGED_NOTE)]);
+        self.agent_result(ActionResult::failed(msg::CHANGED_SINCE_ASKED));
+    }
+
+    /// A key for the page: first, if it could send something, find out what would receive it.
+    fn press_for_agent(&mut self, tab: TabId, key: String, done: String, typed: bool, approval: Approval) {
+        if !msg::may_submit(&key) {
+            return self.send_key(tab, &key, done);
+        }
+        self.agent_js(tab, pagejs::KEY_TARGET, move |raw| AgentEv::KeyReady { tab, key, done, typed, raw, approval });
+    }
+
+    fn send_key(&mut self, tab: TabId, key: &str, done: String) {
+        let ok = self.tab_view(tab).is_some_and(|v| devtools::press_key(v, key));
+        self.agent_result(if ok { ActionResult::settled(done) } else { ActionResult::failed(msg::unsupported_key(key)) });
+    }
+
     /// Carries out one step in `tab` and reports through `AgentEv::Result` (directly or after its callbacks).
-    fn execute(&mut self, tab: TabId, step: Step, confirmed: bool) {
+    fn execute(&mut self, tab: TabId, step: Step, approval: Approval) {
         // label targets are resolved to element ids first
         if let Some(label) = agent::needs_resolve(&step).map(String::from) {
             let js = call(pagejs::RESOLVE_TARGET, &[json!(label)]);
@@ -474,26 +592,17 @@ impl App {
                     ClickAt::Point { x, y } => (call(pagejs::PREPARE_COORDINATE_CLICK, &[json!(x), json!(y)]), None),
                     ClickAt::Label(_) => unreachable!("resolved above"),
                 };
-                self.agent_js(tab, &js, move |raw| AgentEv::ClickReady { tab, step, element, raw, confirmed });
+                self.agent_js(tab, &js, move |raw| AgentEv::ClickReady { tab, step, element, raw, approval });
             }
             Step::Type { target: Some(Target::Id(i)), text, submit, format: None } => {
                 let js = call(pagejs::TYPE_TEXT, &[json!(i), json!(text), json!(true)]);
-                let p = self.proxy.clone();
-                let run = self.agent_run;
-                let ok = self.tab_view(tab).map(|v| {
-                    v.evaluate_script_with_callback(&js, move |raw| {
-                        let raw = unwrap(&raw);
-                        let good = raw.as_deref().and_then(|r| serde_json::from_str::<Value>(r).ok())
-                            .is_some_and(|v| v["ok"].as_bool().unwrap_or(false));
-                        let result = if good { ActionResult::settled(msg::typed(i, submit)) } else { ActionResult::failed(msg::type_failure(raw.as_deref())) };
-                        let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Result(result) });
-                    }).is_ok()
-                }).unwrap_or(false);
-                if ok && submit {
-                    if let Some(v) = self.tab_view(tab) {
-                        devtools::press_key(v, "Enter");
-                    }
-                }
+                // (Enter comes after the text is known to be in, and past the guard: see AgentEv::Typed)
+                self.agent_js(tab, &js, move |raw| {
+                    let good = raw.as_deref().and_then(|r| serde_json::from_str::<Value>(r).ok())
+                        .is_some_and(|v| v["ok"].as_bool().unwrap_or(false));
+                    let result = if good { Ok(msg::typed(i, submit)) } else { Err(msg::type_failure(raw.as_deref())) };
+                    AgentEv::Typed { tab, submit, result }
+                });
             }
             Step::Type { target, text, submit, format } => {
                 // into the focused field (any frame), optionally pasting formatted text
@@ -537,8 +646,8 @@ impl App {
                 });
             }
             Step::PressKey { key } => {
-                let ok = self.tab_view(tab).is_some_and(|v| devtools::press_key(v, &key));
-                self.agent_result(if ok { ActionResult::settled(msg::pressed(&key)) } else { ActionResult::failed(msg::unsupported_key(&key)) });
+                let done = msg::pressed(&key);
+                self.press_for_agent(tab, key, done, false, approval);
             }
             Step::Scroll { up, pages } => {
                 let js = call(pagejs::SCROLL, &[json!(if up { "up" } else { "down" }), json!(pages)]);
@@ -570,8 +679,11 @@ impl App {
                 self.agent_result(ActionResult::settled("Opened a new tab.").with_tab(id));
             }
             Step::SwitchTab { index, tab: t } => {
+                let asleep = self.tab_view(t).is_none();
                 self.select_id(t);
-                self.agent_result(ActionResult::instant(msg::switched(index)).with_tab(t));
+                // a tab that was asleep is loading again: wait for it before looking
+                let result = if asleep { ActionResult::settled(msg::switched(index)) } else { ActionResult::instant(msg::switched(index)) };
+                self.agent_result(result.with_tab(t));
             }
             Step::CloseTab => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id as TabId == tab) {
@@ -614,15 +726,9 @@ impl App {
         } else {
             let done_text = msg::typed_focused(&text, &field, submit);
             devtools::insert_text(view, &text, move |r| {
-                let res = match r {
-                    Ok(()) => ActionResult::settled(done_text),
-                    Err(e) => ActionResult::failed(format!("Typing failed: {e}")),
-                };
-                let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Result(res) });
+                let result = r.map(|()| done_text).map_err(|e| format!("Typing failed: {e}"));
+                let _ = p.send_event(Ev::Agent { run, ev: AgentEv::Typed { tab, submit, result } });
             });
-            if submit {
-                devtools::press_key(view, "Enter");
-            }
         }
     }
 }

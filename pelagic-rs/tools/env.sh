@@ -9,5 +9,7 @@ export CARGO_BUILD_TARGET=x86_64-pc-windows-gnullvm
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
 export CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang
 export AR_x86_64_pc_windows_gnullvm=llvm-ar
-# build scripts and proc-macros still run on the host (x86_64-pc-windows-gnu): link those with rustup's own gcc
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$HOME/.rustup/toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained/x86_64-w64-mingw32-gcc.exe"
+# build scripts and proc-macros still run on the host: on the GNU host, link those with the toolchain's own gcc
+# (source this from pelagic-rs, so that rustc is the version rust-toolchain.toml pins)
+GCC="$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained/x86_64-w64-mingw32-gcc.exe"
+if [ -f "$GCC" ]; then export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$GCC"; fi

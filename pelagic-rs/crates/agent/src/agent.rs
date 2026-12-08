@@ -11,7 +11,7 @@ use crate::ojson::{OMap, OValue};
 use crate::observe::{self, EXCERPT_MARKER, NO_SCREENSHOT_NOTE, VisionInputs, VisionState};
 use crate::prompt::system_prompt;
 use crate::pyjson::{Dumps, clen, dedup, dumps, py_int, py_or, py_str, take, truthy_opt};
-use crate::reply::{RawStep, args_map, compact_action, head_tail, parse_plan, record};
+use crate::reply::{RawStep, args_map, compact_action, head_tail, parse_plan, record, unread_call};
 use crate::step::{ClickAt, PageState, Step, StepError, TabId, confirm_exempt};
 
 /// Agent options (the Python `store` keys of the same names).
@@ -53,7 +53,9 @@ impl AgentSettings {
         let max = store.get("max_steps");
         let max_steps = py_or(&[max.as_ref()]).filter(|v| crate::pyjson::truthy(v))
             .and_then(|v| py_int(Some(v))).unwrap_or(30).max(0) as u32;
-        AgentSettings { guard: flag("guard"), confirm_all: flag("confirm_all"), vision: flag("vision"),
+        // the guard is on until the user turns it off, as in the Python app
+        let guard = store.get("guard").is_none_or(|v| truthy_opt(Some(&v)));
+        AgentSettings { guard, confirm_all: flag("confirm_all"), vision: flag("vision"),
                         vision_every_step: flag("vision_every_step"), humanize: flag("humanize"), batch: flag("batch"),
                         token_saver: not_false("token_saver"), no_context: flag("no_context"), max_steps,
                         core_instructions: ai::core_system(store), provider_vision: provider.vision,
@@ -448,7 +450,7 @@ impl Agent {
         let Some((thought, mut steps)) = parse_plan(&out) else {
             // A plain conversational answer ("hello" -> "Hi! How can I help?") before any action: that is the answer,
             // not a broken action, so show it instead of retrying three times.
-            if self.turns.is_empty() && !out.trim().is_empty() && !out.contains('{') {
+            if self.turns.is_empty() && !out.trim().is_empty() && !out.contains('{') && !unread_call(&out) {
                 return self.end(Status::Done, out.trim());
             }
             self.bad += 1;
@@ -539,6 +541,15 @@ impl Agent {
             }
             _ => None,
         }
+    }
+
+    /// The guard for a key press (or a type step's Enter): Some(prompt) means ask the user first. `target` is what
+    /// KEY_TARGET said would receive it.
+    pub fn needs_key_confirmation(&self, key: &str, target: Option<&msg::KeyTarget>) -> Option<String> {
+        if !self.settings.guard {
+            return None;
+        }
+        msg::key_risk(key, target).map(|what| format!("This could send or submit something.\n\nAllow: {what}?"))
     }
 
     /// The question before an AI-created watcher starts (when `settings.confirm_watch`).

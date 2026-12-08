@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Pelagic</title>
+<html><head><meta charset="utf-8"><title>Pelagic: Project Manta</title>
 <style>
 /* Colours, sizes and line icons match the Python Pelagic (window.py STYLE and icons.py) */
 :root{--bg:#14161c;--tabrow:#0c0e12;--tab:#14161c;--fg:#e6e8ee;--icon:#c9cfdb;--muted:#8b91a3;--accent:#F0782A;
@@ -10,6 +10,9 @@ font:13px/1.2 "Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
 .tab{flex:0 1 240px;min-width:140px;height:30px;display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;
 background:transparent;color:#aeb3c2;border-radius:8px 8px 0 0;cursor:default;position:relative}
 .tab.on{background:var(--tab);color:var(--fg)} .tab:hover:not(.on){background:#1a1c24}
+.tab.sel,.tab.sel:hover:not(.on){background:#262b3a;color:var(--fg)} .tab.sel.on{background:#303648}
+.tab.sel::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+.tab.zz .t{opacity:.55;font-style:italic} #limit.on{border-color:var(--accent)}
 .tab .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tab .x{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;flex:none}
 .tab .x svg{width:14px;height:14px} .tab .x:hover{background:#2a2d35}
@@ -63,33 +66,58 @@ color:var(--fg);font:13px "Segoe UI",system-ui,sans-serif;outline:none;user-sele
 #marks a{color:var(--fg);text-decoration:none;padding:3px 8px;border-radius:6px;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
 #marks a:hover{background:var(--btn-hover)}
 #marks a{display:flex;align-items:center;gap:6px} #marks a img{width:16px;height:16px;flex:none;border-radius:3px} #marks .empty{color:var(--muted);padding:0 6px}
+/* where the keyboard is */
+.tab:focus-visible,.chip:focus-visible,#new:focus-visible,#marks a:focus-visible,#info .t:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+button:focus-visible,.dots span:focus-visible,.zoom .pct:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mi:focus{background:#2a2d35;outline:none} .mi:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+#pop .menu:focus,#info .t:focus:not(:focus-visible){outline:none}
 </style></head><body>
-<div id="tabs"><div id="new" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
+<div id="tabs" role="tablist" aria-label="Tabs"><div id="new" role="button" tabindex="0" aria-label="New tab" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
 <div id="bar">
   <button id="back" title="Back (Alt+&#8592;)"><svg viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 5L4.5 10L9.5 15"/></svg></button>
   <button id="fwd" title="Forward (Alt+&#8594;)"><svg viewBox="0 0 20 20"><path d="M4 10H15.5M10.5 5L15.5 10L10.5 15"/></svg></button>
   <button id="reload" title="Reload (F5)"><svg viewBox="0 0 20 20"><path d="M13 4.8A6 6 0 1 0 15.91 11.04"/><path d="M12.6 2.9L13.4 5.2L11 6.1"/></svg></button>
   <button id="home" title="Home"><svg viewBox="0 0 20 20"><path d="M3 10L10 3.6L17 10M5.3 8.4V16.5H14.7V8.4"/></svg></button>
-  <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+  <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address and search bar">
   <datalist id="sugg"></datalist>
   <button id="star" class="glyph" title="Bookmark this page (Ctrl+D)">&#9734;</button>
+  <button id="limit" title="Resource limiter (Ctrl+Shift+L)"><svg viewBox="0 0 20 20"><path d="M3.8 15.2A7.4 7.4 0 1 1 16.2 15.2"/><path d="M10 11.8L13.2 7.8"/><circle cx="10" cy="11.8" r="1.2" style="fill:var(--icon)"/></svg></button>
   <button id="ai" title="Sidebar: Pelagic AI (Ctrl+Shift+A)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.2" style="stroke-width:1.5"/><path d="M3 8.2C5.2 6 7.6 6 10 7.8C12.4 9.4 14.8 9.4 17 7.2" style="stroke-width:1.5"/><circle cx="11.4" cy="12.9" r="3.7" style="stroke:none;fill:var(--icon);opacity:.24"/><circle cx="11.4" cy="12.9" r="2" style="stroke:none;fill:var(--icon)"/><circle cx="6.4" cy="13.8" r=".9" style="stroke:none;fill:var(--icon)"/></svg></button>
   <button id="exts" title="Extensions and ad blocker"><svg viewBox="0 0 20 20"><path d="M3 6.2H6.6A2 2 0 1 1 10.4 6.2H14V9.8A2 2 0 1 1 14 13.6V16.6H3Z"/></svg><span class="badge" id="blocked"></span></button>
-  <button id="dls" class="glyph" title="Downloads (Ctrl+J)">&#11015;</button>
-  <button id="more" title="Customize and control Pelagic"><svg viewBox="0 0 20 20" style="stroke:none;fill:var(--icon)"><circle cx="10" cy="4.5" r="1.55"/><circle cx="10" cy="10" r="1.55"/><circle cx="10" cy="15.5" r="1.55"/></svg></button>
+  <button id="dls" class="glyph" title="Downloads (Ctrl+J)">&#11015;<span class="badge" id="dlwait">!</span></button>
+  <button id="more" title="Customize and control Pelagic: Project Manta"><svg viewBox="0 0 20 20" style="stroke:none;fill:var(--icon)"><circle cx="10" cy="4.5" r="1.55"/><circle cx="10" cy="10" r="1.55"/><circle cx="10" cy="15.5" r="1.55"/></svg></button>
 </div>
-<div id="marks"></div>
-<div id="info"><span class="t"></span></div>
-<div id="pop"><img class="shot" alt=""><div class="menu"></div></div>
+<div id="marks" role="navigation" aria-label="Bookmarks bar"></div>
+<div id="info" role="region" aria-label="Notice"><span class="t" role="alert" tabindex="-1"></span></div>
+<div id="pop"><img class="shot" alt=""><div class="menu" role="menu" tabindex="-1"></div></div>
 <script>
 const send = (cmd, extra) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, extra || {})));
 const $ = (id) => document.getElementById(id);
 let state = {tabs: []}, editing = false, suggestTimer = 0;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+// ---- names and the keyboard
+const label = (el, text) => { el.title = text; el.setAttribute('aria-label', text); };
+document.querySelectorAll('button[title]').forEach(b => label(b, b.title));
+const stripItems = () => [...$('tabs').querySelectorAll('.chip,.tab,#new')];
+// the tab strip and the bookmarks bar are drawn afresh on every change: the keyboard stays where it was
+function heldFocus() {
+  const a = document.activeElement;
+  if (!a || !document.hasFocus() || a.id === 'new') return null;
+  if (a.closest('#marks')) return {mark: a.title};
+  return a.closest('#tabs') ? {id: a.dataset.id, gid: a.dataset.gid, at: stripItems().indexOf(a)} : null;
+}
+function restoreFocus(h) {
+  if (!h) return;
+  if (h.mark !== undefined) { const a = [...$('marks').querySelectorAll('a')].find(a => a.title === h.mark); if (a) a.focus(); return; }
+  const items = stripItems();
+  const same = items.find(e => h.id ? e.dataset.id === h.id : e.dataset.gid === h.gid);
+  (same || items[Math.min(h.at, items.length - 1)]).focus();   // closed: whatever took its place
+}
+
 window.render = (s) => {
   state = s;
-  const strip = $('tabs');
+  const strip = $('tabs'), held = heldFocus();
   strip.querySelectorAll('.tab,.chip').forEach(e => e.remove());
   const chips = {};
   for (const t of s.tabs) {
@@ -102,6 +130,9 @@ window.render = (s) => {
       c.innerHTML = esc(t.groupName) + (t.collapsed && t.groupName ? '<span class="n">' + n + '</span>' : '');
       c.title = (t.groupName || 'Unnamed group') + ': click to ' + (t.collapsed ? 'expand' : 'collapse') +
         ' (right-click to rename or change its colour)';
+      c.setAttribute('role', 'button'); c.tabIndex = -1; c.dataset.gid = t.groupId;
+      c.setAttribute('aria-label', (t.groupName || 'Unnamed') + ' tab group');
+      c.setAttribute('aria-expanded', String(!t.collapsed));
       const gid = t.groupId;
       c.onclick = () => send('group_collapse', {group: gid});
       c.oncontextmenu = (e) => { e.preventDefault(); chipMenu(gid, c); };
@@ -109,16 +140,29 @@ window.render = (s) => {
     }
     if (t.collapsed && !t.active) continue;
     const d = document.createElement('div');
-    d.className = 'tab' + (t.active ? ' on' : '') + (t.group ? ' group' : '');
+    d.className = 'tab' + (t.active ? ' on' : '') + (t.group ? ' group' : '') + (t.asleep ? ' zz' : '') +
+      (t.selected ? ' sel' : '');
     if (t.group) d.style.setProperty('--gc', t.group);
-    d.title = t.title + '\n' + t.url;
+    d.title = t.title + '\n' + t.url + (t.asleep ? '\n(sleeping to save memory, click to wake)' : '') +
+      (s.tabs.length > 1 ? '\nCtrl+click or Shift+click to select several tabs' : '');
     d.innerHTML = (t.loading ? '<span class="spin"></span>' : '') + '<span class="t">' + esc(t.title || 'New tab') +
-      '</span><span class="x" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
+      '</span><span class="x" aria-hidden="true" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
+    // one tab is in the Tab key's path; the arrow keys reach the others
+    d.setAttribute('role', 'tab'); d.setAttribute('aria-selected', String(!!t.active)); d.tabIndex = t.active ? 0 : -1;
+    d.dataset.id = t.id;
+    d.setAttribute('aria-label', (t.title || 'New tab') + (t.loading ? ', loading' : '') + (t.asleep ? ', sleeping' : '') +
+      (t.selected ? ', marked for closing' : ''));
     d.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); send('close', {id: t.id}); } };
-    d.onclick = (e) => { if (e.target.closest('.x')) send('close', {id: t.id}); else send('select', {id: t.id}); };
+    d.onclick = (e) => {
+      if (e.target.closest('.x')) send('close', {id: t.id});
+      else if (e.ctrlKey || e.metaKey) send('tab_mark', {id: t.id});
+      else if (e.shiftKey) send('tab_mark_run', {id: t.id});
+      else send('select', {id: t.id});
+    };
     d.oncontextmenu = (e) => { e.preventDefault(); tabMenu(t, e.clientX, e.clientY); };
     strip.insertBefore(d, $('new'));
   }
+  if (held && held.mark === undefined) restoreFocus(held);
   if (editGroupOf != null) {
     // "Add tab to new group": name it and pick a colour straight away (like the Python app's group editor)
     const t = s.tabs.find(x => x.id === editGroupOf);
@@ -129,10 +173,15 @@ window.render = (s) => {
   $('back').disabled = !s.canBack; $('fwd').disabled = !s.canForward;
   $('star').className = 'glyph' + (s.bookmarked ? ' on' : ''); $('star').innerHTML = s.bookmarked ? '&#9733;' : '&#9734;';
   $('star').disabled = !s.canBookmark;
-  $('star').title = s.bookmarked ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+  label($('star'), s.bookmarked ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)');
   const n = s.blocked || 0;
   $('blocked').textContent = n > 99 ? '99+' : String(n); $('blocked').style.display = n ? 'block' : 'none';
-  $('exts').title = n ? 'Extensions and ad blocker: ' + n + ' blocked on this page' : 'Extensions and ad blocker';
+  label($('exts'), n ? 'Extensions and ad blocker: ' + n + ' blocked on this page' : 'Extensions and ad blocker');
+  $('limit').classList.toggle('on', !!s.limited);
+  label($('limit'), s.limited ? 'Resource limiter (Ctrl+Shift+L): a limit is on' : 'Resource limiter (Ctrl+Shift+L)');
+  const w = s.downloadsWaiting || 0;
+  $('dlwait').style.display = w ? 'block' : 'none';
+  label($('dls'), w ? 'Downloads (Ctrl+J): a file is waiting for Keep or Delete' : 'Downloads (Ctrl+J)');
   const m = $('marks');
   m.style.display = s.barVisible ? 'flex' : 'none';
   m.innerHTML = (s.bookmarks || []).length ? '' : '<span class="empty">Bookmarks you add with the star show here</span>';
@@ -145,6 +194,7 @@ window.render = (s) => {
     a.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); send('open', {url: b.url, newTab: true}); } };
     m.appendChild(a);
   }
+  if (held && held.mark !== undefined) restoreFocus(held);
 };
 window.suggestions = (items) => {
   $('sugg').innerHTML = items.map(([u, t]) => '<option value="' + esc(u) + '">' + esc(t) + '</option>').join('');
@@ -155,13 +205,19 @@ window.infobar = (o) => {
   if (o.hide) { if (!o.id || o.id === infoId) { bar.style.display = 'none'; infoId = ''; } return; }
   infoId = o.id;
   bar.querySelectorAll('button').forEach(b => b.remove());
-  bar.querySelector('.t').textContent = o.text;
+  bar.style.display = 'flex';   // shown before it is filled, so that screen readers hear the text arrive
+  const t = bar.querySelector('.t'); t.textContent = o.text; t.title = o.text;
   for (const b of o.buttons || []) {
     const btn = document.createElement('button'); btn.textContent = b.label;
-    btn.onclick = () => { bar.style.display = 'none'; send('infobar', {id: o.id, choice: b.cmd}); };
+    // answered: the keyboard goes back to the page
+    btn.onclick = () => { bar.style.display = 'none'; send('infobar', {id: o.id, choice: b.cmd}); send('focus_page'); };
     bar.appendChild(btn);
   }
-  bar.style.display = 'flex';
+};
+// F6 (taken from the page by the app): to the question or notice in the bar, else to the address bar. The text gets
+// the focus, not a button, so that a key already on its way can't answer a question.
+window.focusToolbar = () => {
+  if ($('info').style.display === 'flex') $('info').querySelector('.t').focus(); else window.focusAddress(false);
 };
 // ---- menus: the app grows this view over the whole window while one is open (popupReady), with a snapshot of
 // the page behind it, and shrinks it back on popup_close
@@ -171,9 +227,19 @@ const ink = (hex) => {
   return (Math.max(r, g, b) + Math.min(r, g, b)) / 510 > 0.45 ? '#101217' : '#ffffff';
 };
 const TICK = '<svg viewBox="0 0 20 20"><path d="M4.5 10.5L8.2 14L15.5 6.5"/></svg>';
-let pending = null, editGroupOf = null;
+let pending = null, editGroupOf = null, keyed = false, back = null;
+document.addEventListener('keydown', () => keyed = true, true);
+document.addEventListener('mousedown', () => keyed = false, true);
+// how to find again whatever a menu was opened from with the keyboard (tabs and chips are drawn afresh)
+function opener() {
+  const a = document.activeElement;
+  if (!a || a === document.body) return null;
+  const {id, gid} = a.dataset;
+  if (a.closest('#tabs') && (id || gid)) return () => stripItems().find(e => id ? e.dataset.id === id : e.dataset.gid === gid);
+  return () => a;
+}
 function popup(x, y, build, ext, kind) {
-  pending = {x, y, build, kind};
+  pending = {x, y, build, kind, from: keyed ? opener() : null, keyed};
   send('popup', {ext: !!ext, kind: kind || ''});
 }
 window.popupReady = (o) => {
@@ -193,21 +259,47 @@ window.popupReady = (o) => {
   menu.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 6)) + 'px';
   menu.style.top = pending.y + 'px';
   menu.style.maxHeight = Math.max(120, H - pending.y - 8) + 'px';
-  const f = menu.querySelector('input'); if (f) { f.focus(); f.select(); }
+  menu.setAttribute('aria-label', pending.kind === 'main' ? 'Main menu' : 'Menu');
+  back = pending.from;
+  const f = menu.querySelector('input');
+  if (f) { f.focus(); f.select(); }
+  else ((pending.keyed && stops()[0]) || menu).focus();
 };
 function closePopup() {
   const was = pending || $('pop').style.display === 'block';
-  pending = null; $('pop').style.display = 'none';
-  if (was) send('popup_close');
+  const from = back;
+  pending = back = null; $('pop').style.display = 'none';
+  if (!was) return;
+  send('popup_close');
+  const el = from && from(); if (el) el.focus();
 }
+// what the keyboard can reach in an open menu
+const stops = () => [...$('pop').querySelectorAll('.mi:not(.dis), .menu input, .zoom button, .zoom .pct, .dots span')];
+$('pop').addEventListener('keydown', (e) => {
+  const list = stops(); if (!list.length || e.ctrlKey || e.altKey) return;
+  const i = list.indexOf(document.activeElement), typing = e.target.tagName === 'INPUT';
+  const across = !typing && !!e.target.closest('.zoom,.dots');
+  let to;
+  if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || (across && e.key === 'ArrowRight')) to = i + 1;
+  else if (e.key === 'ArrowUp' || e.key === 'Tab' || (across && e.key === 'ArrowLeft')) to = i < 0 ? -1 : i - 1;
+  else if (!typing && e.key === 'Home') to = 0;
+  else if (!typing && e.key === 'End') to = -1;
+  else if (!typing && i >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); list[i].click(); return; }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+  list[(to + list.length) % list.length].focus();
+});
 function item(it) {
-  if (it.sep) { const d = document.createElement('div'); d.className = 'msep'; return d; }
+  if (it.sep) { const d = document.createElement('div'); d.className = 'msep'; d.setAttribute('role', 'separator'); return d; }
   const d = document.createElement('div');
   d.className = 'mi' + (it.disabled ? ' dis' : '');
+  d.setAttribute('role', it.check === undefined ? 'menuitem' : 'menuitemcheckbox'); d.tabIndex = -1;
+  if (it.check !== undefined) d.setAttribute('aria-checked', String(!!it.check));
+  if (it.disabled) d.setAttribute('aria-disabled', 'true');
   d.innerHTML = (it.icon ? '<span class="ic">' + it.icon + '</span>' : '<span class="ck">' + (it.check ? TICK : '') + '</span>') +
     (it.swatch ? '<span class="sw" style="background:' + esc(it.swatch) + '"></span>' : '') +
     '<span class="l">' + esc(it.label) + '</span>' + (it.key ? '<span class="k">' + esc(it.key) + '</span>' : '') +
-    (it.more ? '<span class="ar">&#8250;</span>' : '');
+    (it.more ? '<span class="ar" aria-hidden="true">&#8250;</span>' : '');
   d.title = it.label;
   if (!it.disabled) d.onclick = () => { closePopup(); it.act(); };
   return d;
@@ -218,14 +310,24 @@ function below(el) { const r = el.getBoundingClientRect(); return [r.left, r.bot
 
 function tabMenu(t, x, y) {
   popup(x, y + 2, () => {
-    const items = [{label: 'Add tab to new group', act: () => { editGroupOf = t.id; send('group_new', {tab: t.id}); }}];
+    const picked = state.tabs.filter(x => x.selected).length;
+    const items = [];
+    if (t.selected && picked > 1) items.push(
+      {label: 'Close ' + picked + ' selected tabs', key: 'Ctrl+W', act: () => send('close_selected')},
+      {label: 'Clear selection', key: 'Esc', act: () => send('tab_unmark')}, {sep: 1});
+    items.push({label: 'Add tab to new group', act: () => { editGroupOf = t.id; send('group_new', {tab: t.id}); }});
     for (const g of state.groups || []) if (g.id !== t.groupId)
       items.push({label: 'Add to group ' + (g.name || 'Unnamed group'), swatch: g.color,
                   act: () => send('group_add', {tab: t.id, group: g.id})});
     if (t.groupId) items.push({label: 'Remove from group', act: () => send('group_remove', {tab: t.id})});
-    items.push({sep: 1}, {label: 'Group tabs by site', act: () => send('group_by_site')},
+    items.push({sep: 1}, {label: 'Put tab to sleep', disabled: t.active || t.asleep, act: () => send('sleep_tab', {id: t.id})},
+      {label: 'Group tabs by site', act: () => send('group_by_site')},
       {label: 'Keep tabs grouped by site', check: !!state.autoGroup, act: () => send('group_auto', {on: !state.autoGroup})},
-      {sep: 1}, {label: 'Close tab', act: () => send('close', {id: t.id})});
+      {sep: 1}, {label: 'Close tab', act: () => send('close', {id: t.id})},
+      {label: 'Close other tabs', disabled: state.tabs.length < 2 || (t.selected && picked === state.tabs.length),
+       act: () => send('close_others', {id: t.id})},
+      {label: 'Close tabs to the right', disabled: state.tabs[state.tabs.length - 1].id === t.id,
+       act: () => send('close_right', {id: t.id})});
     return tidy(items);
   });
 }
@@ -235,18 +337,22 @@ function chipMenu(gid, el) {
   popup(x, y, () => {
     const name = document.createElement('input');
     name.className = 'mname'; name.placeholder = 'Name this group'; name.value = g.name || ''; name.maxLength = 40;
+    name.setAttribute('aria-label', 'Group name');
     let t = 0;
     name.oninput = () => { clearTimeout(t); t = setTimeout(() => send('group_rename', {group: gid, name: name.value}), 150); };
     name.onkeydown = (e) => {
       if (e.key === 'Enter') { clearTimeout(t); send('group_rename', {group: gid, name: name.value}); closePopup(); }
     };
     const dots = document.createElement('div'); dots.className = 'dots';
-    for (const [label, c] of state.groupColors || []) {
+    for (const [colour, c] of state.groupColors || []) {
       const d = document.createElement('span');
-      d.style.background = c; d.title = label;
-      if (c.toLowerCase() === (g.color || '').toLowerCase()) d.className = 'on';
+      const chosen = c.toLowerCase() === (g.color || '').toLowerCase();
+      d.style.background = c; d.title = colour; d.tabIndex = -1;
+      d.setAttribute('role', 'menuitemradio'); d.setAttribute('aria-label', colour); d.setAttribute('aria-checked', String(chosen));
+      if (chosen) d.className = 'on';
       d.onclick = () => {
-        dots.querySelectorAll('span').forEach(x => x.className = ''); d.className = 'on';
+        dots.querySelectorAll('span').forEach(x => { x.className = ''; x.setAttribute('aria-checked', 'false'); });
+        d.className = 'on'; d.setAttribute('aria-checked', 'true');
         send('group_color', {group: gid, color: c});
       };
       dots.appendChild(d);
@@ -294,7 +400,8 @@ const ICON = {
   trash: I('<path d="M4 6H16M8 6V4H12V6M5.5 6L6.3 16.5H13.7L14.5 6"/>'),
   zoom: I('<circle cx="8.6" cy="8.6" r="4.6"/><path d="M12.1 12.1L16 16M6.8 8.6H10.4M8.6 6.8V10.4"/>'),
   print: I('<path d="M6 7V3.5H14V7M6 14H4V8.5C4 7.7 4.7 7 5.5 7H14.5C15.3 7 16 7.7 16 8.5V14H14M6 11.5H14V16.5H6Z"/>'),
-  ai: I('<path d="M10 2.5L11.6 8.4L17.5 10L11.6 11.6L10 17.5L8.4 11.6L2.5 10L8.4 8.4Z"/>'),
+  ai: $('ai').innerHTML,   // Pelagic's ocean mark, the same drawing as the sidebar button's
+  gauge: I('<path d="M3.8 15.2A7.4 7.4 0 1 1 16.2 15.2M10 11.8L13.2 7.8"/>'),
   sync: I('<path d="M15.5 8A5.8 5.8 0 0 0 4.8 6.5M4.5 12A5.8 5.8 0 0 0 15.2 13.5M4.5 3.5V6.8H7.8M15.5 16.5V13.2H12.2"/>'),
   gear: I('<circle cx="10" cy="10" r="2.4"/><path d="M10 2.8V4.6M10 15.4V17.2M2.8 10H4.6M15.4 10H17.2M4.9 4.9L6.2 6.2M13.8 13.8L15.1 15.1M4.9 15.1L6.2 13.8M13.8 6.2L15.1 4.9"/>'),
 };
@@ -302,12 +409,17 @@ const page = (url) => () => send('open', {url, newTab: true});
 function mainMenu() {
   popup(0, below($('more'))[1], (d) => {
     const zoom = document.createElement('div'); zoom.className = 'zoom';
+    zoom.setAttribute('role', 'group'); zoom.setAttribute('aria-label', 'Zoom');
     zoom.innerHTML = '<span class="ic">' + ICON.zoom + '</span><span class="l">Zoom</span>' +
-      '<button class="out" title="Make text smaller (Ctrl+-)">&#8722;</button><span class="pct"></span>' +
+      '<button class="out" title="Make text smaller (Ctrl+-)">&#8722;</button>' +
+      '<span class="pct" role="menuitem" tabindex="-1" title="Reset zoom (Ctrl+0)"></span>' +
       '<button class="in" title="Make text larger (Ctrl+=)">+</button>' +
       '<button class="fs" title="Full screen (F11)"><svg viewBox="0 0 20 20"><path d="M3.5 7.5V3.5H7.5M12.5 3.5H16.5V7.5M16.5 12.5V16.5H12.5M7.5 16.5H3.5V12.5"/></svg></button>';
+    zoom.querySelectorAll('button').forEach(b => { label(b, b.title); b.setAttribute('role', 'menuitem'); b.tabIndex = -1; });
     let z = Math.round((d.zoom || 1) * 100);
-    const show = () => zoom.querySelector('.pct').textContent = z + '%';
+    const show = () => {
+      const p = zoom.querySelector('.pct'); p.textContent = z + '%'; p.setAttribute('aria-label', 'Zoom ' + z + '%, reset');
+    };
     show();
     zoom.querySelector('.out').onclick = () => { z = Math.max(30, z - 10); show(); send('key', {key: 'zoom_out'}); };
     zoom.querySelector('.in').onclick = () => { z = Math.min(300, z + 10); show(); send('key', {key: 'zoom_in'}); };
@@ -330,6 +442,7 @@ function mainMenu() {
       {sep: 1},
       {icon: ICON.print, label: 'Print…', key: 'Ctrl+P', act: () => send('key', {key: 'print'})},
       {icon: ICON.ai, label: 'Pelagic AI', key: 'Ctrl+Shift+A', act: () => send('panel')},
+      {icon: ICON.gauge, label: 'Resource limiter', key: 'Ctrl+Shift+L', act: () => send('limiter')},
       {icon: ICON.sync, label: 'Sync', more: 1, act: page('pelagic://sync')},
       {sep: 1},
       {icon: ICON.gear, label: 'Settings', act: page('pelagic://settings')},
@@ -343,7 +456,11 @@ window.addEventListener('resize', () => {
 });
 document.addEventListener('contextmenu', (e) => { if (e.target !== $('addr')) e.preventDefault(); });
 
-window.focusAddress = () => { const a = $('addr'); a.focus(); a.select(); };
+window.focusAddress = (empty) => {
+  const a = $('addr');
+  if (empty) a.value = '';   // a new tab: whatever was being typed belongs to the tab left behind
+  a.focus(); a.select();
+};
 
 $('new').onclick = () => send('new_tab');
 $('back').onclick = () => send('back');
@@ -353,8 +470,27 @@ $('home').onclick = () => send('home');
 $('star').onclick = () => send('bookmark');
 $('exts').onclick = () => extMenu();
 $('ai').onclick = () => send('panel');
+$('limit').onclick = () => send('limiter');
 $('dls').onclick = () => send('key', {key: 'downloads'});
 $('more').onclick = () => mainMenu();
+// the strip with the keyboard: arrows move, Enter selects (with Ctrl or Shift: marks for closing), Delete closes,
+// Shift+F10 or the menu key opens the tab's menu
+$('tabs').addEventListener('keydown', (e) => {
+  const el = e.target, items = stripItems(), i = items.indexOf(el);
+  if (i < 0 || e.altKey) return;
+  const to = {ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: items.length - 1}[e.key];
+  if (to !== undefined && !e.ctrlKey) {
+    e.preventDefault(); items[(to + items.length) % items.length].focus();
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation();
+    if (el.classList.contains('tab')) send(e.ctrlKey ? 'tab_mark' : e.shiftKey ? 'tab_mark_run' : 'select', {id: +el.dataset.id});
+    else el.click();
+  } else if (e.key === 'Delete' && el.classList.contains('tab')) {
+    e.preventDefault();
+    const several = el.classList.contains('sel') && state.tabs.filter(t => t.selected).length > 1;
+    send(several ? 'close_selected' : 'close', {id: +el.dataset.id});
+  }
+});
 const addr = $('addr');
 addr.onfocus = () => { editing = true; setTimeout(() => addr.select(), 0); };
 addr.onblur = () => { editing = false; addr.value = state.url || ''; };
@@ -365,6 +501,16 @@ addr.onkeydown = (e) => {
 };
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('pop').style.display === 'block') { e.preventDefault(); closePopup(); return; }
+  if (e.key === 'F6') {   // page → bar → address bar → page
+    e.preventDefault();
+    const a = document.activeElement;
+    if ($('info').contains(a)) window.focusAddress(false);
+    else if (a && a !== document.body) { a.blur(); send('focus_page'); }
+    else window.focusToolbar();
+    return;
+  }
+  if (e.key === 'Escape' && $('info').contains(document.activeElement)) { e.preventDefault(); send('focus_page'); return; }
+  if (e.key === 'Escape' && (state.tabs || []).some(t => t.selected)) { e.preventDefault(); send('tab_unmark'); return; }
   const k = shortcut(e);
   if (k) { e.preventDefault(); send('key', {key: k}); }
 });
@@ -373,6 +519,7 @@ function shortcut(e) {
   if (c && s && k === 't') return 'reopen';
   if (c && s && k === 'o') return 'bookmarks';
   if (c && s && k === 'a') return 'panel';
+  if (c && s && k === 'l') return 'limiter';
   if (c && k === 't') return 'new_tab';
   if (c && k === 'w') return 'close';
   if (c && k === 'l') return 'address';
