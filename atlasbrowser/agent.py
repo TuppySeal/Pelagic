@@ -189,10 +189,67 @@ def _norm_step(obj):
     return action.strip().lower(), args
 
 
+# Some models, Claude's especially, may ask for an action in their own function-call markup instead of the JSON the
+# prompt asks for: <invoke name="search"><parameter name="query">cats</parameter></invoke>
+INVOKE = re.compile(r'<(?:antml:)?invoke\s+name\s*=\s*"([^"]*)"\s*>(.*?)</(?:antml:)?invoke\s*>', re.S)
+PARAMETER = re.compile(r'<(?:antml:)?parameter\s+name\s*=\s*"([^"]*)"[^<>]*>(.*?)</(?:antml:)?parameter\s*>', re.S)
+CALL_START = re.compile(r"<(?:antml:)?(?:invoke|function_calls|tool_call|tool_use)\b")
+# Arguments that are words even when they look like a number or "true".
+TEXT_ARGS = frozenset(("url", "query", "text", "value", "answer", "summary", "question", "name", "key", "target",
+                       "label", "direction", "color", "format", "ask", "task", "thought"))
+
+
+def _asked(text: str, at: int) -> bool:
+    """Whether the markup at `at` is the model asking for something rather than quoting it: it starts a line (or
+    follows another call's tag on it) and isn't inside a ``` block."""
+    before = text[:at]
+    line = before.rsplit("\n", 1)[-1].strip()
+    return (not line or line.endswith(("function_calls>", "invoke>"))) and before.count("```") % 2 == 0
+
+
+def _markup_value(key: str, raw: str):
+    """A markup parameter is written bare: words stay words, the rest (numbers, true, lists, objects) is read as JSON."""
+    value = raw.removeprefix("\n").removesuffix("\n")
+    if key in TEXT_ARGS:
+        return value
+    value = value.strip()
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
+def _markup_calls(text: str):
+    """The actions written as markup → (where the first one starts, [(action, args), ...]), or None."""
+    first, steps = None, []
+    for call in INVOKE.finditer(text):
+        if not _asked(text, call.start()):
+            continue
+        name = call[1].strip().lower()
+        args = {}
+        for param in PARAMETER.finditer(call[2]):
+            key = param[1].strip()
+            args[key] = _markup_value(key, param[2])
+        if first is None:
+            first = call.start()
+        steps.append(("search" if name == "web_search" else name, args))
+    return None if first is None else (first, steps)
+
+
+def unread_call(text: str) -> bool:
+    """Call markup in a reply that gave no action (cut short, or a kind that isn't read): not an answer to show."""
+    return any(_asked(text, m.start()) for m in CALL_START.finditer(text))
+
+
 def parse_plan(text: str, max_steps: int = 6):
-    """Reply → (thought, [(action, args), ...]). Accepts one action or {"actions": [...]} for a batch."""
+    """Reply → (thought, [(action, args), ...]). Accepts one action or {"actions": [...]} for a batch, or the same
+    written as call markup; whichever comes first in the reply counts (either can hold the other as text)."""
+    markup = _markup_calls(text)
+    markup_at = markup[0] if markup else len(text)
     dec = json.JSONDecoder()
     for m in re.finditer(r"\{", text):
+        if m.start() >= markup_at:
+            break
         try:
             obj, _ = dec.raw_decode(text[m.start():])
         except ValueError:
@@ -206,7 +263,7 @@ def parse_plan(text: str, max_steps: int = 6):
         one = _norm_step(obj)
         if one:
             return str(obj.get("thought", "")), [one]
-    return None
+    return ("", markup[1][:max_steps]) if markup else None
 
 
 TARGETED = ("click", "type", "select")
@@ -523,7 +580,7 @@ class Agent(QObject):
         if not plan:
             # A plain conversational answer ("hello" -> "Hi! How can I help?") before any action: that is the
             # answer, not a broken action, so show it instead of retrying three times.
-            if not self.turns and out.strip() and "{" not in out:
+            if not self.turns and out.strip() and "{" not in out and not unread_call(out):
                 self._end("done", out.strip())
                 return
             self.bad += 1

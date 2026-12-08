@@ -2,7 +2,8 @@
 
 All notable changes to Pelagic are listed here, newest first. Downloads for each version are on the
 [Releases page](https://github.com/TuppySeal/Pelagic/releases). For everything Pelagic can do, see
-[FEATURES.md](FEATURES.md).
+[FEATURES.md](FEATURES.md). The Rust preview, Pelagic: Project Manta, has its own list in
+[pelagic-rs/CHANGELOG.md](pelagic-rs/CHANGELOG.md).
 
 Versions are three-part numbers, x.y.z, the same for Windows (`PelagicSetup-<version>.exe`) and Linux
 (`Pelagic-<version>-linux-x86_64.tar.gz`), with release tags `v<version>`. The first release, 1.0.0.0, was the only
@@ -18,6 +19,11 @@ Removed (features taken out), Security (anything that affects safety or privacy)
 -->
 
 ## [Unreleased]
+
+### Fixed
+- The agent could print a search as text (`<invoke name="search">…`) instead of doing it, when a model answered in its
+  own function-call markup. That markup is now carried out like any other action, with the same questions before risky
+  steps; markup that's cut off or can't be read is asked for again, not shown as the answer.
 
 ## [1.1.0] - 2026-12-03
 
