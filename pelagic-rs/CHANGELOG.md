@@ -35,6 +35,9 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
 - The installer doesn't offer to start Pelagic when the WebView2 Runtime is missing.
 
 ### Fixed
+- A video's full screen (YouTube and others) only filled the page area, with the toolbar, bookmarks bar and side panel
+  still around it. The page now gets the whole screen, and the toolbar comes back when it leaves (Esc, the video's own
+  button, or F11, which now also works while a page has the keyboard). Changing or closing the tab ends it too.
 - The agent could print a search as text (`<invoke name="search">…`) instead of doing it, when a model answered in its
   own function-call markup. That markup is now carried out like any other action, with the same questions before risky
   steps; markup that's cut off is asked for again, not shown as the answer.

@@ -12,6 +12,7 @@ mod downloads;
 mod downloads_ui;
 mod favicons;
 mod features;
+mod fullscreen;
 mod intercept;
 mod limiter;
 mod netproxy;
@@ -65,6 +66,7 @@ const PAGE_SCRIPT: &str = r#"
     if (c && k === 'j') return 'downloads';
     if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
     if (e.key === 'F12') return 'devtools';
+    if (e.key === 'F11') return 'fullscreen';
     return '';
   };
   window.addEventListener('keydown', (e) => {
@@ -214,6 +216,11 @@ pub struct App {
     infobar_id: std::cell::RefCell<String>,
     /// Closing was held back once because something couldn't be saved.
     warned_unsaved: bool,
+    /// The tab whose page (a video, usually) is showing full screen: it gets the whole window, and the toolbar,
+    /// bookmarks bar and side panels are put away until the page leaves full screen (fullscreen.rs).
+    page_fs: Option<u32>,
+    /// The window was made full screen for that page (so it goes back when the page is done), not already by F11.
+    page_fs_window: bool,
 }
 
 fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
@@ -331,7 +338,7 @@ impl App {
         let ui_oauth = self.ui();
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
-        let bounds = below_infobar(content_rect(&self.window, self.bar_visible(), self.side_open()), self.infobar_open.get(), &self.window);
+        let bounds = self.page_rect();
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.context);
         for js in extra_scripts {
             builder = builder.with_initialization_script(js);
@@ -415,6 +422,10 @@ impl App {
         if let Err(e) = watch_pane_key(&view, self.ui()) {
             eprintln!("F6 won't leave this tab's page for the toolbar: {e}");
         }
+        #[cfg(windows)]
+        if let Err(e) = fullscreen::watch(&view, id, self.ui()) {
+            eprintln!("a video's full screen won't fill the window in this tab: {e}");
+        }
         self.slow_new_view(&view);
         Some(view)
     }
@@ -443,6 +454,9 @@ impl App {
         if i != self.active {
             self.marked.clear(); // moving to another tab ends a selection
         }
+        if self.page_fs.is_some_and(|id| id != self.tabs[i].id) {
+            self.end_page_fullscreen(true); // another tab's page can't stay full screen behind this one
+        }
         self.active = i;
         self.wake(i);
         for (n, t) in self.tabs.iter().enumerate() {
@@ -463,6 +477,9 @@ impl App {
     fn close(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
+        }
+        if self.page_fs == Some(self.tabs[i].id) {
+            self.end_page_fullscreen(false); // its page is going away: the window goes back first
         }
         let tab = self.tabs.remove(i);
         // closing a tab beside the one on screen leaves the selection; closing that one ends it
@@ -499,25 +516,38 @@ impl App {
     fn layout(&self) {
         self.layout_overlay();
         let bar = self.bar_visible();
-        let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.infobar_open.get()));
+        if self.page_fs.is_none() {
+            let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.infobar_open.get()));
+        }
         self.layout_content();
+    }
+
+    /// Where the tab on screen shows its page: below the toolbar and beside the side panel, or the whole window while
+    /// a page is full screen (fullscreen.rs).
+    fn page_rect(&self) -> Rect {
+        if self.page_fs.is_some() {
+            return self.window_rect();
+        }
+        below_infobar(content_rect(&self.window, self.bar_visible(), self.side_open()), self.infobar_open.get(), &self.window)
     }
 
     fn layout_content(&self) {
         let bar = self.bar_visible();
         let ib = self.infobar_open.get();
-        let r = below_infobar(content_rect(&self.window, bar, self.side_open()), ib, &self.window);
+        let r = self.page_rect();
         for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
             let _ = v.set_bounds(r);
         }
         let side = below_infobar(panel_rect(&self.window, bar), ib, &self.window);
+        let shown = self.page_fs.is_none(); // a full-screen page has the window to itself
         if let Some(p) = &self.panel {
             let _ = p.set_bounds(side);
-            let _ = p.set_visible(self.panel_open);
+            let _ = p.set_visible(self.panel_open && shown);
             resources::set_low_memory(p, !self.panel_open); // closed, it only keeps the conversation
         }
         if let Some(l) = &self.limiter.view {
             let _ = l.set_bounds(side);
+            let _ = l.set_visible(shown);
         }
     }
 
@@ -667,6 +697,14 @@ impl App {
                     let _ = v.print();
                 }
             }
+            // Automated tests only: the engine never lets a page go full screen in a test window (nobody can focus
+            // it), so a test says the page did, and sees what the app does about it.
+            "test_page_fullscreen_on" | "test_page_fullscreen_off" if test_offscreen() => {
+                if let Some(id) = self.current().map(|t| t.id) {
+                    self.page_fullscreen(id, key == "test_page_fullscreen_on");
+                }
+            }
+            "fullscreen" if self.page_fs.is_some() => self.end_page_fullscreen(true), // F11 in a full-screen video
             "fullscreen" if !test_offscreen() => { // full screen would move a test window onto a monitor
                 let full = self.window.fullscreen().is_some();
                 self.window.set_fullscreen(if full { None } else { Some(tao::window::Fullscreen::Borderless(None)) });
@@ -1290,6 +1328,8 @@ fn main() -> wry::Result<()> {
         infobar_open: std::cell::Cell::new(false),
         infobar_id: Default::default(),
         warned_unsaved: false,
+        page_fs: None,
+        page_fs_window: false,
     };
     app.refresh_domains();
     load_api_keys(&app.api_keys, &root);
