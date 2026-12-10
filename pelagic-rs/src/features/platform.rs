@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 // for main.rs / agent_run.rs (see the report: they aren't wired in yet)
 #[allow(unused_imports)]
-pub use groups::{AUTO_KEY as AUTO_GROUP_KEY, Group, Groups};
+pub use groups::{AUTO_KEY as AUTO_GROUP_KEY, Group, Groups, normalize as normalize_groups};
 pub use perms::keeps_running;
 #[allow(unused_imports)]
 pub use safe::download_check;

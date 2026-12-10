@@ -21,6 +21,33 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
 - A new tab puts the cursor in the address bar.
 
 ### Added
+- What the Python Pelagic had and this one didn't:
+  - **Pages**: find in page (Ctrl+F, Ctrl+G or F3 for the next match, with *Match case*), view source (Ctrl+U), save
+    the page (Ctrl+S) or as a PDF into Downloads, screenshots of the visible part, the whole page or a selected area
+    (Ctrl+Shift+S, into Pictures\Pelagic Screenshots), picture-in-picture, reader view (F9), and *Open file…* (Ctrl+O).
+  - **Reading list** (Alt+Shift+R, `pelagic://reading-list`), **Summarize this page with AI**, and **Translate page**
+    into 18 languages, with *Show the original page*. The translation keeps the page's links and layout; each different
+    text is sent once.
+  - **Tabs**: pin (pinned tabs sit first and small), mute and unmute (the speaker shows on a tab that plays sound),
+    drag tabs to move them, duplicate, *New tab to the right*, reload, Ctrl+1 to Ctrl+9, Ctrl+Shift+PageUp/PageDown, and
+    site logos in the strip.
+  - **Your tabs come back** after a restart, with pins, groups and the page that was in front (tabs other than the front
+    one come back asleep and load when opened). After a crash the notice says so. The window's size, place and maximized
+    state are remembered too.
+  - **Workspaces**: named sets of tabs to switch between (⋮ → Tabs → Workspaces). **Split view** (Ctrl+Shift+E): two
+    tabs side by side; click into either half to use it.
+  - **Markdown and text files** from the computer (Ctrl+O, a path in the address bar, "Open with", a link in another
+    file) open in a readable page: Markdown formatted (headings, lists and task lists, tables, code, links and
+    pictures, GitHub's alerts, harmless HTML) with *Show source*, text files (.txt, .log, .json laid out, .csv, code…) as
+    written, in the reader's dark, light or sepia colours. Scripts in a file never run. The address bar and Reload go by
+    the file, so F5 shows changes made to it. Markdown and text files are offered in "Open with" too.
+  - **Private window** (Ctrl+Shift+N): its own window with a throw-away profile (no history, cookies, passwords or saved
+    tabs; it is gone when the window closes). **Delete browsing data** (Ctrl+Shift+Delete): the last hour, day, week,
+    month or everything, for history, cookies and site data, cache and the downloads list.
+  - **Token usage** (⋮ → More tools → Token usage): this session's calls, tokens and cost, and a list of the tasks, from
+    a `usage.log` written in the Python Pelagic's format.
+  - The first start from the Python Pelagic's profile also takes over the reading list, the open tabs, and the choice of
+    AI service with its settings.
 - Close several tabs at once: Ctrl+click or Shift+click to select them, then Ctrl+W or *Close selected tabs* in a tab's
   menu. *Close other tabs* and *Close tabs to the right* too.
 - Open files with Pelagic (they go to the window that is already open), "Open with…" for downloads, and a button in
@@ -35,6 +62,8 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
 - The installer doesn't offer to start Pelagic when the WebView2 Runtime is missing.
 
 ### Fixed
+- Browser shortcuts typed on a web page (Ctrl+F, Ctrl+S, Ctrl+U and the like) now give way to the page's own
+  handling: a page that uses the key for itself keeps it, as in other browsers.
 - A video's full screen (YouTube and others) only filled the page area, with the toolbar, bookmarks bar and side panel
   still around it. The page now gets the whole screen, and the toolbar comes back when it leaves (Esc, the video's own
   button, or F11, which now also works while a page has the keyboard). Changing or closing the tab ends it too.

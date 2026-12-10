@@ -68,7 +68,7 @@ impl App {
     fn overlay_rect(&self) -> Rect {
         let scale = self.window.scale_factor();
         let size = self.window.inner_size().to_logical::<f64>(scale);
-        let top = chrome_rect_with(&self.window, self.bar_visible(), self.infobar_open.get()).size.to_logical::<f64>(scale).height;
+        let top = chrome_rect_with(&self.window, self.bar_visible(), self.rows_h()).size.to_logical::<f64>(scale).height;
         let w = OVERLAY_W.min(size.width - 16.0).max(200.0);
         let h = OVERLAY_H.min(size.height - top - 8.0).max(120.0);
         Rect { position: LogicalPosition::new((size.width - w - 8.0).max(0.0), top + 2.0).into(), size: LogicalSize::new(w, h).into() }

@@ -11,15 +11,26 @@ pub struct Usage {
     pub cycles: u64,
 }
 
+/// What "Delete browsing data" takes out of the web engine (the app's own history and lists are the app's to clear).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wipe {
+    /// Cookies and the other data sites keep (local storage, databases, service workers).
+    pub site_data: bool,
+    /// Cached images and files.
+    pub cache: bool,
+    /// The engine's own record of pages visited and files downloaded.
+    pub history: bool,
+}
+
 #[cfg(windows)]
 pub use windows_engine::*;
 
 #[cfg(windows)]
 mod windows_engine {
-    use super::Usage;
+    use super::{Usage, Wipe};
     use std::collections::HashMap;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use webview2_com::{GetProcessExtendedInfosCompletedHandler, TrySuspendCompletedHandler};
+    use webview2_com::{ClearBrowsingDataCompletedHandler, GetProcessExtendedInfosCompletedHandler, TrySuspendCompletedHandler};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
@@ -223,6 +234,54 @@ mod windows_engine {
         unsafe { w.IsDocumentPlayingAudio(&mut on) }.is_ok() && on.as_bool()
     }
 
+    /// Turns a tab's sound off or on.
+    pub fn set_muted(view: &WebView, muted: bool) {
+        if let Ok(w) = view.webview().cast::<ICoreWebView2_8>() {
+            let _ = unsafe { w.SetIsMuted(muted) };
+        }
+    }
+
+    /// Deletes data from the engine's profile (shared by every tab). `since`: only what came after this time (seconds
+    /// since the Unix epoch), None for everything. `done` is told whether the engine did it.
+    pub fn clear_browsing_data(view: &WebView, what: Wipe, since: Option<f64>, done: impl FnOnce(bool) + 'static) {
+        let mut kinds = 0;
+        if what.site_data {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
+        }
+        if what.cache {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0;
+        }
+        if what.history {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0;
+        }
+        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+        if kinds.0 == 0 {
+            return done(true);
+        }
+        let profile = view.webview().cast::<ICoreWebView2_13>().ok()
+            .and_then(|w| unsafe { w.Profile() }.ok())
+            .and_then(|p| p.cast::<ICoreWebView2Profile2>().ok());
+        let Some(profile) = profile else { return done(false) };
+        let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
+        let after = done.clone();
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |error| {
+            if let Some(f) = after.borrow_mut().take() {
+                f(error.is_ok());
+            }
+            Ok(())
+        }));
+        let started = match since {
+            // (up to a day from now: the end of the range is "everything since")
+            Some(t) => unsafe { profile.ClearBrowsingDataInTimeRange(kinds, t, crate::store::now() + 86_400.0, &handler) },
+            None => unsafe { profile.ClearBrowsingData(kinds, &handler) },
+        };
+        if started.is_err()
+            && let Some(f) = done.borrow_mut().take()
+        {
+            f(false);
+        }
+    }
+
     /// Asks the engine to keep a tab's memory small (it drops caches and moves what it can out of the way).
     pub fn set_low_memory(view: &WebView, low: bool) {
         let level = if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
@@ -315,7 +374,7 @@ pub use other_engine::*;
 
 #[cfg(not(windows))]
 mod other_engine {
-    use super::Usage;
+    use super::{Usage, Wipe};
     use std::collections::HashMap;
     use wry::WebView;
 
@@ -335,6 +394,8 @@ mod other_engine {
     }
 
     pub fn is_playing_audio(_view: &WebView) -> bool { false }
+    pub fn set_muted(_view: &WebView, _muted: bool) {}
+    pub fn clear_browsing_data(_view: &WebView, _what: Wipe, _since: Option<f64>, done: impl FnOnce(bool) + 'static) { done(false) }
     pub fn set_low_memory(_view: &WebView, _low: bool) {}
     pub fn pause(_view: &WebView, done: impl FnOnce(bool) + 'static) { done(false) }
     pub fn resume(_view: &WebView) {}

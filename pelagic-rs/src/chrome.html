@@ -19,6 +19,19 @@ background:transparent;color:#aeb3c2;border-radius:8px 8px 0 0;cursor:default;po
 .tab .spin{width:10px;height:10px;border:2px solid var(--accent);border-top-color:transparent;border-radius:50%;
 animation:s .8s linear infinite;flex:none} @keyframes s{to{transform:rotate(360deg)}}
 .tab.group{box-shadow:inset 0 2px 0 var(--gc)}
+.tab .ico{width:16px;height:16px;flex:none;border-radius:3px;object-fit:contain}
+.tab .ico.ph{display:grid;place-items:center;background:#2a2d35;color:#c9cfdb;font:700 10px/16px "Segoe UI",sans-serif;
+text-transform:uppercase;border-radius:50%}
+.tab.pin{flex:0 0 42px;min-width:42px;padding:0;justify-content:center} .tab.pin .t,.tab.pin .x{display:none}
+.tab .snd{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;flex:none}
+.tab .snd:hover{background:#2a2d35} .tab .snd svg{width:14px;height:14px}
+.tab.pin .snd{position:absolute;right:1px;bottom:1px;width:14px;height:14px;background:var(--tab)} .tab.pin .snd svg{width:11px;height:11px}
+.tab.insplit::after{content:"";position:absolute;left:9px;right:9px;bottom:1px;height:2px;border-radius:2px;background:var(--accent)}
+.tab.dropat::before{content:"";position:absolute;left:-2px;top:3px;bottom:3px;width:2px;border-radius:2px;background:var(--accent)}
+.tab.dropat.r::before{left:auto;right:-2px}
+#priv{display:none;align-self:center;flex:none;margin:0 6px 0 2px;padding:3px 11px;border-radius:11px;background:#3a2466;color:#e1d3ff;
+font:600 11px/14px "Segoe UI",sans-serif}
+body.private{--bg:#1a1230;--tab:#1a1230;--tabrow:#0e0820} body.private #priv{display:block}
 #new{width:28px;height:26px;border-radius:6px;display:grid;place-items:center;flex:none;margin:0 2px 2px}
 #new:hover{background:var(--btn-hover)} #new svg{width:18px;height:18px}
 #bar{display:flex;align-items:center;gap:4px;height:40px;padding:0 8px;background:var(--bg)}
@@ -37,6 +50,14 @@ background:#C25A16;border:1.5px solid #14161c;color:#fff;font:bold 8px/10px "Seg
 #info{display:none;align-items:center;gap:8px;height:36px;padding:0 10px;background:#1d2029;border-top:1px solid #2b3040}
 #info .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #info button{width:auto;padding:0 12px;height:26px;font-size:13px;border-radius:8px}
+#find{display:none;align-items:center;gap:6px;height:38px;padding:0 10px;background:#1d2029;border-top:1px solid #2b3040}
+#findq{flex:0 1 320px;height:28px;border-radius:14px;border:1px solid #2c303c;background:var(--field);color:var(--fg);
+padding:0 12px;font:13px "Segoe UI",system-ui,sans-serif;outline:none;user-select:text}
+#findq:focus{border-color:var(--accent)} #findq.none{border-color:#c0392b}
+#findn{min-width:74px;color:var(--muted);font-size:12px}
+#find button{width:28px;height:26px;border-radius:7px} #find button svg{width:16px;height:16px}
+#find label{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12px;cursor:default}
+#find label input{accent-color:var(--accent);margin:0}
 .chip{flex:none;align-self:flex-end;height:20px;min-width:16px;max-width:150px;margin:0 2px 5px 4px;padding:0 7px;
 border-radius:6px;font:700 11px/20px "Segoe UI",system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
 .chip.empty{width:16px;padding:0} .chip .n{font-weight:600;opacity:.75;margin-left:5px}
@@ -72,7 +93,7 @@ button:focus-visible,.dots span:focus-visible,.zoom .pct:focus-visible{outline:2
 .mi:focus{background:#2a2d35;outline:none} .mi:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 #pop .menu:focus,#info .t:focus:not(:focus-visible){outline:none}
 </style></head><body>
-<div id="tabs" role="tablist" aria-label="Tabs"><div id="new" role="button" tabindex="0" aria-label="New tab" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
+<div id="tabs" role="tablist" aria-label="Tabs"><div id="priv" title="Private window: no history, cookies or tabs are kept">Private</div><div id="new" role="button" tabindex="0" aria-label="New tab" title="New tab (Ctrl+T)"><svg viewBox="0 0 20 20"><path d="M10 4.5V15.5M4.5 10H15.5"/></svg></div></div>
 <div id="bar">
   <button id="back" title="Back (Alt+&#8592;)"><svg viewBox="0 0 20 20"><path d="M16 10H4.5M9.5 5L4.5 10L9.5 15"/></svg></button>
   <button id="fwd" title="Forward (Alt+&#8594;)"><svg viewBox="0 0 20 20"><path d="M4 10H15.5M10.5 5L15.5 10L10.5 15"/></svg></button>
@@ -89,6 +110,7 @@ button:focus-visible,.dots span:focus-visible,.zoom .pct:focus-visible{outline:2
 </div>
 <div id="marks" role="navigation" aria-label="Bookmarks bar"></div>
 <div id="info" role="region" aria-label="Notice"><span class="t" role="alert" tabindex="-1"></span></div>
+<div id="find" role="search" aria-label="Find in page"><input id="findq" type="text" spellcheck="false" autocomplete="off" placeholder="Find in page" aria-label="Find in page"><span id="findn" aria-live="polite"></span><button id="fprev" title="Previous match (Shift+Enter)"><svg viewBox="0 0 20 20"><path d="M5 12.5L10 7.5L15 12.5"/></svg></button><button id="fnext" title="Next match (Enter)"><svg viewBox="0 0 20 20"><path d="M5 7.5L10 12.5L15 7.5"/></svg></button><label title="Match capitals and small letters"><input id="fcase" type="checkbox">Aa</label><span style="flex:1"></span><button id="fclose" title="Close (Esc)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></button></div>
 <div id="pop"><img class="shot" alt=""><div class="menu" role="menu" tabindex="-1"></div></div>
 <script>
 const send = (cmd, extra) => window.ipc.postMessage(JSON.stringify(Object.assign({cmd}, extra || {})));
@@ -115,8 +137,14 @@ function restoreFocus(h) {
   (same || items[Math.min(h.at, items.length - 1)]).focus();   // closed: whatever took its place
 }
 
+// each site's logo, sent by the app once (the tab strip shows it on the tab)
+const siteIcons = {};
+window.siteIcons = (icons) => { Object.assign(siteIcons, icons); };
+let dragId = null;   // the tab being dragged to another place in the strip
+
 window.render = (s) => {
   state = s;
+  document.body.classList.toggle('private', !!s.private);
   const strip = $('tabs'), held = heldFocus();
   strip.querySelectorAll('.tab,.chip').forEach(e => e.remove());
   const chips = {};
@@ -141,25 +169,50 @@ window.render = (s) => {
     if (t.collapsed && !t.active) continue;
     const d = document.createElement('div');
     d.className = 'tab' + (t.active ? ' on' : '') + (t.group ? ' group' : '') + (t.asleep ? ' zz' : '') +
-      (t.selected ? ' sel' : '');
+      (t.selected ? ' sel' : '') + (t.pinned ? ' pin' : '') + (s.split && s.split.includes(t.id) ? ' insplit' : '');
     if (t.group) d.style.setProperty('--gc', t.group);
     d.title = t.title + '\n' + t.url + (t.asleep ? '\n(sleeping to save memory, click to wake)' : '') +
       (s.tabs.length > 1 ? '\nCtrl+click or Shift+click to select several tabs' : '');
-    d.innerHTML = (t.loading ? '<span class="spin"></span>' : '') + '<span class="t">' + esc(t.title || 'New tab') +
-      '</span><span class="x" aria-hidden="true" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
+    // the site's logo (a pinned tab has nothing else to show: its first letter stands in for it)
+    const src = t.host && siteIcons[t.host], letter = ((t.host || t.title || '?').replace(/^www\./, '')[0] || '?');
+    const lead = t.loading ? '<span class="spin"></span>'
+      : src ? '<img class="ico" alt="" draggable="false" src="' + esc(src) + '">'
+      : t.pinned ? '<span class="ico ph">' + esc(letter) + '</span>' : '';
+    const speaker = t.muted
+      ? '<span class="snd" title="Unmute tab"><svg viewBox="0 0 20 20"><path d="M3 8H6L10 4.5V15.5L6 12H3Z"/><path d="M13 8L17.5 12.5M17.5 8L13 12.5"/></svg></span>'
+      : t.playing ? '<span class="snd" title="Mute tab"><svg viewBox="0 0 20 20"><path d="M3 8H6L10 4.5V15.5L6 12H3Z"/><path d="M13 7.5Q15 10 13 12.5M15.5 5.5Q19 10 15.5 14.5"/></svg></span>' : '';
+    d.innerHTML = lead + '<span class="t">' + esc(t.title || 'New tab') + '</span>' + speaker +
+      '<span class="x" aria-hidden="true" title="Close tab (Ctrl+W)"><svg viewBox="0 0 20 20"><path d="M6 6L14 14M14 6L6 14"/></svg></span>';
     // one tab is in the Tab key's path; the arrow keys reach the others
     d.setAttribute('role', 'tab'); d.setAttribute('aria-selected', String(!!t.active)); d.tabIndex = t.active ? 0 : -1;
     d.dataset.id = t.id;
-    d.setAttribute('aria-label', (t.title || 'New tab') + (t.loading ? ', loading' : '') + (t.asleep ? ', sleeping' : '') +
-      (t.selected ? ', marked for closing' : ''));
+    d.setAttribute('aria-label', (t.title || 'New tab') + (t.pinned ? ', pinned' : '') + (t.loading ? ', loading' : '') +
+      (t.asleep ? ', sleeping' : '') + (t.muted ? ', muted' : t.playing ? ', playing sound' : '') + (t.selected ? ', marked for closing' : ''));
     d.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); send('close', {id: t.id}); } };
     d.onclick = (e) => {
-      if (e.target.closest('.x')) send('close', {id: t.id});
+      if (e.target.closest('.snd')) send('tab_mute', {id: t.id, muted: !t.muted});
+      else if (e.target.closest('.x')) send('close', {id: t.id});
       else if (e.ctrlKey || e.metaKey) send('tab_mark', {id: t.id});
       else if (e.shiftKey) send('tab_mark_run', {id: t.id});
       else send('select', {id: t.id});
     };
     d.oncontextmenu = (e) => { e.preventDefault(); tabMenu(t, e.clientX, e.clientY); };
+    // drag a tab to another place in the strip (pinned tabs stay in front: the app keeps them there)
+    d.draggable = true;
+    d.ondragstart = (e) => { dragId = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(t.id)); };
+    d.ondragover = (e) => {
+      if (dragId == null || dragId === t.id) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const from = s.tabs.findIndex(x => x.id === dragId), to = s.tabs.findIndex(x => x.id === t.id);
+      d.classList.add('dropat'); d.classList.toggle('r', from < to);
+    };
+    d.ondragleave = () => d.classList.remove('dropat', 'r');
+    d.ondrop = (e) => {
+      e.preventDefault(); d.classList.remove('dropat', 'r');
+      if (dragId != null && dragId !== t.id) send('tab_move', {id: dragId, to: s.tabs.findIndex(x => x.id === t.id)});
+      dragId = null;
+    };
+    d.ondragend = () => { dragId = null; strip.querySelectorAll('.dropat').forEach(x => x.classList.remove('dropat', 'r')); };
     strip.insertBefore(d, $('new'));
   }
   if (held && held.mark === undefined) restoreFocus(held);
@@ -252,7 +305,8 @@ window.popupReady = (o) => {
   } else img.style.display = 'none';
   menu.innerHTML = '';
   menu.className = 'menu' + (pending.kind ? ' ' + pending.kind : '');
-  for (const it of pending.build(o.data || {})) menu.appendChild(it.el ? it.el : item(it));
+  pending.items = pending.build(o.data || {});
+  fill(menu, pending.items);
   pop.style.display = 'block';
   const w = menu.offsetWidth, H = Math.max(window.innerHeight, (b.y || 0) + (b.h || 0));
   const x = pending.kind === 'main' ? window.innerWidth - w - 8 : pending.x;   // the main menu hangs from the right edge
@@ -301,8 +355,22 @@ function item(it) {
     '<span class="l">' + esc(it.label) + '</span>' + (it.key ? '<span class="k">' + esc(it.key) + '</span>' : '') +
     (it.more ? '<span class="ar" aria-hidden="true">&#8250;</span>' : '');
   d.title = it.label;
-  if (!it.disabled) d.onclick = () => { closePopup(); it.act(); };
+  if (!it.disabled) d.onclick = () => {
+    if (it.sub && pending) {   // a submenu takes the menu's place, with a way back (to the menu it was opened from)
+      const menu = $('pop').querySelector('.menu'), main = menu._items || pending.items;
+      fill(menu, [{label: '‹  ' + it.label, keep: 1, act: () => { fill(menu, main); (stops()[0] || menu).focus(); }},
+                  {sep: 1}, ...tidy(it.sub())]);
+      menu.scrollTop = 0; (stops()[0] || menu).focus();
+      return;
+    }
+    if (!it.keep) closePopup();
+    it.act();
+  };
   return d;
+}
+function fill(menu, items) {
+  menu.innerHTML = ''; menu._items = items;
+  for (const it of items) menu.appendChild(it.el ? it.el : item(it));
 }
 // no separator first, last or twice in a row
 const tidy = (items) => items.filter((it, i, a) => !it.sep || (i > 0 && i < a.length - 1 && !a[i - 1].sep));
@@ -315,22 +383,41 @@ function tabMenu(t, x, y) {
     if (t.selected && picked > 1) items.push(
       {label: 'Close ' + picked + ' selected tabs', key: 'Ctrl+W', act: () => send('close_selected')},
       {label: 'Clear selection', key: 'Esc', act: () => send('tab_unmark')}, {sep: 1});
-    items.push({label: 'Add tab to new group', act: () => { editGroupOf = t.id; send('group_new', {tab: t.id}); }});
-    for (const g of state.groups || []) if (g.id !== t.groupId)
-      items.push({label: 'Add to group ' + (g.name || 'Unnamed group'), swatch: g.color,
-                  act: () => send('group_add', {tab: t.id, group: g.id})});
-    if (t.groupId) items.push({label: 'Remove from group', act: () => send('group_remove', {tab: t.id})});
-    items.push({sep: 1}, {label: 'Put tab to sleep', disabled: t.active || t.asleep, act: () => send('sleep_tab', {id: t.id})},
+    items.push({label: 'New tab to the right', act: () => send('tab_new_after', {id: t.id})});
+    if (!t.pinned) {   // (a pinned tab isn't in a group)
+      items.push({label: 'Add tab to new group', act: () => { editGroupOf = t.id; send('group_new', {tab: t.id}); }});
+      for (const g of state.groups || []) if (g.id !== t.groupId)
+        items.push({label: 'Add to group ' + (g.name || 'Unnamed group'), swatch: g.color,
+                    act: () => send('group_add', {tab: t.id, group: g.id})});
+      if (t.groupId) items.push({label: 'Remove from group', act: () => send('group_remove', {tab: t.id})});
+    }
+    items.push({sep: 1},
+      {label: 'Reload', act: () => send('tab_reload', {id: t.id})},
+      {label: 'Duplicate', act: () => send('tab_duplicate', {id: t.id})},
+      {label: t.pinned ? 'Unpin tab' : 'Pin tab', act: () => send('tab_pin', {id: t.id, on: !t.pinned})},
+      {label: t.muted ? 'Unmute tab' : 'Mute tab', act: () => send('tab_mute', {id: t.id, muted: !t.muted})},
+      state.split && state.split.includes(t.id) ? {label: 'Exit split view', act: () => send('key', {key: 'split_view'})}
+        : t.active ? {label: 'Split view with the next tab', act: () => send('key', {key: 'split_view'})}
+        : {label: 'Show side by side with this tab', act: () => send('tab_split', {id: t.id})},
+      {label: 'Put tab to sleep', disabled: t.active || t.asleep, act: () => send('sleep_tab', {id: t.id})},
       {label: 'Group tabs by site', act: () => send('group_by_site')},
       {label: 'Keep tabs grouped by site', check: !!state.autoGroup, act: () => send('group_auto', {on: !state.autoGroup})},
-      {sep: 1}, {label: 'Close tab', act: () => send('close', {id: t.id})},
+      {sep: 1}, {label: 'Close tab', key: 'Ctrl+W', act: () => send('close', {id: t.id})},
       {label: 'Close other tabs', disabled: state.tabs.length < 2 || (t.selected && picked === state.tabs.length),
        act: () => send('close_others', {id: t.id})},
       {label: 'Close tabs to the right', disabled: state.tabs[state.tabs.length - 1].id === t.id,
-       act: () => send('close_right', {id: t.id})});
+       act: () => send('close_right', {id: t.id})},
+      {sep: 1}, {label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => send('key', {key: 'reopen'})});
     return tidy(items);
   });
 }
+// right-click on the empty part of the strip
+$('tabs').addEventListener('contextmenu', (e) => {
+  if (e.target !== $('tabs')) return;
+  e.preventDefault();
+  popup(e.clientX, e.clientY + 2, () => [{label: 'New tab', key: 'Ctrl+T', act: () => send('new_tab')},
+    {label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => send('key', {key: 'reopen'})}]);
+});
 function chipMenu(gid, el) {
   const g = (state.groups || []).find(x => x.id === gid); if (!g || !el) return;
   const [x, y] = below(el);
@@ -404,8 +491,61 @@ const ICON = {
   gauge: I('<path d="M3.8 15.2A7.4 7.4 0 1 1 16.2 15.2M10 11.8L13.2 7.8"/>'),
   sync: I('<path d="M15.5 8A5.8 5.8 0 0 0 4.8 6.5M4.5 12A5.8 5.8 0 0 0 15.2 13.5M4.5 3.5V6.8H7.8M15.5 16.5V13.2H12.2"/>'),
   gear: I('<circle cx="10" cy="10" r="2.4"/><path d="M10 2.8V4.6M10 15.4V17.2M2.8 10H4.6M15.4 10H17.2M4.9 4.9L6.2 6.2M13.8 13.8L15.1 15.1M4.9 15.1L6.2 13.8M13.8 6.2L15.1 4.9"/>'),
+  private: I('<path d="M3 9.2H17M5.2 9.2L6.8 4.2H13.2L14.8 9.2"/><circle cx="6.6" cy="13.6" r="2.3"/><circle cx="13.4" cy="13.6" r="2.3"/><path d="M8.9 13.2H11.1"/>'),
+  find: I('<circle cx="8.6" cy="8.6" r="4.8"/><path d="M12.2 12.2L16.5 16.5"/>'),
+  tools: I('<path d="M13.6 3.4A3.4 3.4 0 0 0 9.7 7.9L3.6 14A1.7 1.7 0 0 0 6 16.4L12.1 10.3A3.4 3.4 0 0 0 16.6 6.4L14.1 8.9L11.1 5.9Z"/>'),
+  info: I('<circle cx="10" cy="10" r="7"/><path d="M10 9.2V14M10 6.2V6.4"/>'),
 };
 const page = (url) => () => send('open', {url, newTab: true});
+// "Search tabs…": a box over the list of open tabs
+function searchTabs() {
+  popup(Math.max(8, window.innerWidth - 380), below($('tabs'))[1], () => {
+    const q = document.createElement('input');
+    q.className = 'mname'; q.placeholder = 'Search tabs'; q.setAttribute('aria-label', 'Search tabs');
+    const list = document.createElement('div'); list.setAttribute('role', 'menu');
+    const show = () => {
+      const t = q.value.trim().toLowerCase();
+      list.innerHTML = '';
+      for (const tab of state.tabs) {
+        if (t && !((tab.title || '') + ' ' + (tab.url || '')).toLowerCase().includes(t)) continue;
+        list.appendChild(item({label: tab.title || tab.url || 'New tab', key: tab.active ? 'this tab' : '',
+                               act: () => send('select', {id: tab.id})}));
+      }
+      if (!list.children.length) list.appendChild(item({label: 'No tab matches', disabled: true}));
+    };
+    q.oninput = show; show();
+    q.onkeydown = (e) => {
+      if (e.key === 'Enter') { const first = list.querySelector('.mi:not(.dis)'); if (first) first.click(); }
+    };
+    return [{el: q}, {el: list}];
+  });
+}
+// Workspaces: named sets of tabs. A name is typed in a box over the list of tabs (Enter keeps it).
+function askName(title, initial, then) {
+  popup(Math.max(8, window.innerWidth - 380), below($('tabs'))[1], () => {
+    const name = document.createElement('input');
+    name.className = 'mname'; name.placeholder = title; name.value = initial || ''; name.maxLength = 40;
+    name.setAttribute('aria-label', title); name.id = 'askname';
+    const ok = () => { const v = name.value.trim(); if (v) { closePopup(); then(v); } };
+    name.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+    return [{el: name}, {label: 'OK', keep: 1, act: ok}];
+  });
+}
+function confirmDelete(name) {
+  popup(Math.max(8, window.innerWidth - 380), below($('tabs'))[1], () => [
+    {label: 'Delete the workspace “' + name + '” and its saved tabs?', disabled: true},
+    {label: 'Delete', act: () => send('workspace_delete', {name})}, {label: 'Cancel', act: () => {}}]);
+}
+function workspaceMenu() {
+  const now = state.workspace || 'Main', names = state.workspaces || [now];
+  const items = names.map(n => ({label: n, check: n === now, act: () => send('workspace_switch', {name: n})}));
+  items.push({sep: 1},
+    {label: 'New workspace…', act: () => askName('Name the new workspace', '', (n) => send('workspace_new', {name: n}))},
+    {label: 'Rename “' + now + '”…', act: () => askName('New name', now, (n) => send('workspace_rename', {name: n}))});
+  const others = names.filter(n => n !== now);
+  if (others.length) items.push({label: 'Delete a workspace', more: 1, sub: () => others.map(n => ({label: n, act: () => confirmDelete(n)}))});
+  return items;
+}
 function mainMenu() {
   popup(0, below($('more'))[1], (d) => {
     const zoom = document.createElement('div'); zoom.className = 'zoom';
@@ -425,27 +565,69 @@ function mainMenu() {
     zoom.querySelector('.in').onclick = () => { z = Math.min(300, z + 10); show(); send('key', {key: 'zoom_in'}); };
     zoom.querySelector('.pct').onclick = () => { z = 100; show(); send('key', {key: 'zoom_reset'}); };
     zoom.querySelector('.fs').onclick = () => { closePopup(); send('key', {key: 'fullscreen'}); };
+    const key = (name) => () => send('key', {key: name});
+    // the Tabs submenu
+    const tabsMenu = () => [
+      {label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: key('reopen')},
+      {label: 'Search tabs…', act: () => searchTabs()},
+      {label: state.split ? 'Exit split view' : 'Split view', key: 'Ctrl+Shift+E', act: key('split_view')},
+      {label: 'Group tabs by site', act: () => send('group_by_site')},
+      {label: 'Keep tabs grouped by site', check: !!state.autoGroup, act: () => send('group_auto', {on: !state.autoGroup})},
+      {sep: 1},
+      {label: 'Workspaces', more: 1, sub: workspaceMenu},
+    ];
+    // Translate page: the languages (the same list as the Python Pelagic); the page can be put back when it is translated
+    const translateMenu = () => (state.translated ? [{label: 'Show the original page', act: () => send('translate', {lang: ''})}, {sep: 1}] : [])
+      .concat((state.languages || []).map(l => ({label: l, check: l === state.translateTo, act: () => send('translate', {lang: l})})));
+    // the More tools submenu
+    const moreTools = () => [
+      {label: 'Reading list…', act: page('pelagic://reading-list')},
+      {label: 'Add page to reading list', key: 'Alt+Shift+R', act: key('reading_add')},
+      {label: 'Reader mode', key: 'F9', act: key('reader')},
+      {label: 'Summarize this page with AI', act: key('summarize')},
+      {label: 'Translate page', more: 1, sub: translateMenu},
+      {sep: 1},
+      {label: 'Screenshot: select an area', key: 'Ctrl+Shift+S', act: key('screenshot_area')},
+      {label: 'Screenshot: visible part of the page', act: key('screenshot_visible')},
+      {label: 'Screenshot: whole page', act: key('screenshot_full')},
+      {label: 'Picture-in-picture', act: key('pip')},
+      {sep: 1},
+      {label: 'Open file…', key: 'Ctrl+O', act: key('open_file')},
+      {label: 'Save page as…', key: 'Ctrl+S', act: key('save_page')},
+      {label: 'Save page as PDF…', act: key('save_pdf')},
+      {sep: 1},
+      {label: 'Site permissions…', act: page('pelagic://permissions')},
+      {label: 'Token usage…', act: page('pelagic://usage')},
+      {label: 'Show bookmarks bar', key: 'Ctrl+Shift+B', check: !!state.barVisible, act: key('bookmarks_bar')},
+      {sep: 1},
+      {label: 'Developer tools', key: 'F12', act: key('devtools')},
+      {label: 'View page source', key: 'Ctrl+U', act: key('view_source')},
+    ];
     return [
       {icon: ICON.tab, label: 'New tab', key: 'Ctrl+T', act: () => send('new_tab')},
+      {icon: ICON.private, label: 'New private window', key: 'Ctrl+Shift+N', act: key('private_window')},
       {sep: 1},
       {icon: ICON.profile, label: d.profile ? 'Profile: ' + d.profile : 'Profiles', more: 1, act: page('pelagic://profiles')},
       {icon: ICON.key, label: 'Passwords and autofill', more: 1, act: page('pelagic://passwords')},
       {icon: ICON.history, label: 'History', key: 'Ctrl+H', act: page('pelagic://history')},
-      {icon: ICON.download, label: 'Downloads', key: 'Ctrl+J', act: () => send('key', {key: 'downloads'})},
+      {icon: ICON.download, label: 'Downloads', key: 'Ctrl+J', act: key('downloads')},
       {icon: ICON.star, label: 'Bookmarks', key: 'Ctrl+Shift+O', act: page('pelagic://bookmarks')},
-      {icon: ICON.groups, label: 'Group tabs by site', act: () => send('group_by_site')},
+      {icon: ICON.groups, label: 'Tabs', more: 1, sub: tabsMenu},
       {icon: ICON.ext, label: 'Extensions', more: 1, act: page('pelagic://extensions')},
       {icon: ICON.auto, label: 'Automations', more: 1, act: page('pelagic://automations')},
-      {icon: ICON.trash, label: 'Delete browsing history…', act: page('pelagic://history')},
+      {icon: ICON.trash, label: 'Delete browsing data…', key: 'Ctrl+Shift+Del', act: key('clear_data')},
       {sep: 1},
       {el: zoom},
       {sep: 1},
-      {icon: ICON.print, label: 'Print…', key: 'Ctrl+P', act: () => send('key', {key: 'print'})},
+      {icon: ICON.print, label: 'Print…', key: 'Ctrl+P', act: key('print')},
+      {icon: ICON.find, label: 'Find in page', key: 'Ctrl+F', act: key('find')},
       {icon: ICON.ai, label: 'Pelagic AI', key: 'Ctrl+Shift+A', act: () => send('panel')},
       {icon: ICON.gauge, label: 'Resource limiter', key: 'Ctrl+Shift+L', act: () => send('limiter')},
       {icon: ICON.sync, label: 'Sync', more: 1, act: page('pelagic://sync')},
+      {icon: ICON.tools, label: 'More tools', more: 1, sub: moreTools},
       {sep: 1},
-      {icon: ICON.gear, label: 'Settings', act: page('pelagic://settings')},
+      {icon: ICON.gear, label: 'Settings', key: 'Ctrl+,', act: page('pelagic://settings')},
+      {icon: ICON.info, label: 'About Pelagic', act: () => send('about')},
     ];
   }, false, 'main');
 }
@@ -515,11 +697,20 @@ document.addEventListener('keydown', (e) => {
   if (k) { e.preventDefault(); send('key', {key: k}); }
 });
 function shortcut(e) {
-  const c = e.ctrlKey, s = e.shiftKey, k = e.key.toLowerCase();
+  const c = e.ctrlKey, s = e.shiftKey, a = e.altKey, k = e.key.toLowerCase();
   if (c && s && k === 't') return 'reopen';
   if (c && s && k === 'o') return 'bookmarks';
   if (c && s && k === 'a') return 'panel';
   if (c && s && k === 'l') return 'limiter';
+  if (c && s && k === 'n') return 'private_window';
+  if (c && s && k === 'w') return 'close_window';
+  if (c && s && k === 's') return 'screenshot';
+  if (c && s && k === 'b') return 'bookmarks_bar';
+  if (c && s && k === 'e') return 'split_view';
+  if (c && s && k === 'g') return 'find_prev';
+  if (c && s && (k === 'i' || k === 'j' || k === 'c')) return 'devtools';
+  if (c && s && e.key === 'Delete') return 'clear_data';
+  if (a && s && !c && k === 'r') return 'reading_add';
   if (c && k === 't') return 'new_tab';
   if (c && k === 'w') return 'close';
   if (c && k === 'l') return 'address';
@@ -528,8 +719,20 @@ function shortcut(e) {
   if (c && k === 'h') return 'history';
   if (c && k === 'j') return 'downloads';
   if (c && k === 'p') return 'print';
+  if (c && k === 'f') return 'find';
+  if (c && k === 'g') return 'find_next';
+  if (e.key === 'F3') return s ? 'find_prev' : 'find_next';
+  if (c && k === 'u') return 'view_source';
+  if (c && k === 's') return 'save_page';
+  if (c && k === 'o') return 'open_file';
+  if (c && e.key === ',') return 'settings';
+  if (e.key === 'F9') return 'reader';
   if (e.key === 'F11') return 'fullscreen';
   if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
+  if (c && e.key === 'PageDown') return s ? 'tab_move_right' : 'next_tab';
+  if (c && e.key === 'PageUp') return s ? 'tab_move_left' : 'prev_tab';
+  if (c && !s && /^[1-9]$/.test(e.key)) return 'tab_' + e.key;
+  if (a && !c && e.key === 'Home') return 'home';
   if (e.altKey && e.key === 'ArrowLeft') return 'back';
   if (e.altKey && e.key === 'ArrowRight') return 'forward';
   if (e.key === 'F12') return 'devtools';
@@ -539,5 +742,37 @@ function shortcut(e) {
   return '';
 }
 window.__shortcut = shortcut;
+// ---- find in page: the app does the searching in the page (pagetools.rs) and tells how many matches there are
+const fq = $('findq');
+let findTimer = 0;
+const doFind = (dir) => send('find', {text: fq.value, dir, cs: $('fcase').checked});
+window.findOpen = (o) => {
+  const bar = $('find');
+  if (!o.open) { bar.style.display = 'none'; $('findn').textContent = ''; fq.classList.remove('none'); return; }
+  bar.style.display = 'flex';
+  if (o.text) fq.value = o.text;
+  $('fcase').checked = !!o.case;
+  fq.focus(); fq.select();
+  if (fq.value) doFind('new');
+};
+window.findResult = (r) => {
+  const none = !!fq.value && !r.n;
+  fq.classList.toggle('none', none);
+  $('findn').textContent = !fq.value ? '' : none ? 'No matches' : (r.i + 1) + ' of ' + r.n;
+};
+fq.oninput = () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => {
+    if (fq.value) doFind('new'); else { send('find', {text: '', dir: 'new', cs: false}); window.findResult({n: 0, i: -1}); }
+  }, 60);
+};
+fq.onkeydown = (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); doFind(e.shiftKey ? 'prev' : 'next'); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); send('find_close'); }
+};
+$('fnext').onclick = () => doFind('next');
+$('fprev').onclick = () => doFind('prev');
+$('fcase').onchange = () => doFind('new');
+$('fclose').onclick = () => send('find_close');
 send('ready');
 </script></body></html>

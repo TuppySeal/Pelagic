@@ -22,9 +22,12 @@ catches up. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 | 2 | Ad blocker (EasyList/EasyPrivacy), blocked domains (Pi-hole style), proxy/VPN | Working on Windows |
 | 3 | AI panel (26 providers, saved keys, instruction sets, No context), browsing agent, automations | Working |
 | 4 | Passwords and autofill, extensions/userscripts, gallery, dark mode, unsafe-site warnings, folder sync, profiles, site permissions, tab groups | Working (see Not yet) |
+| 5 | What the Python Pelagic had on top: find in page, reading list, reader mode, summarize and translate with AI, screenshots, save as PDF or page, view source, picture-in-picture, pinned/muted/draggable tabs, restoring your tabs, workspaces, split view, private windows, Delete browsing data, token usage, Markdown and text files shown readably | Working on Windows |
 
-Not yet: private windows, restoring the last session's tabs, custom group colours and dragging groups, the puzzle menu's
-"Block domain…" and gallery shortcuts, Linux.
+Not yet: custom group colours and dragging groups, the puzzle menu's "Block domain…" and gallery shortcuts, vertical
+tabs and tab previews, a second window on the same profile (Ctrl+N), Pelagic AI items in a page's right-click menu,
+downloading video or audio with yt-dlp, the spell-check language picker and the screen-share picker, a split view that
+comes back after a restart, Linux.
 
 ## Keyboard
 
@@ -33,6 +36,12 @@ Not yet: private windows, restoring the last session's tabs, custom group colour
 - Menus: arrow keys, Home, End, Tab, Enter and Escape. Escape puts the focus back where the menu was opened from.
 - F6: from the page to a question or notice in the toolbar if there is one (its text, not a button), else to the
   address bar; again to the address bar and back to the page. A page can't trigger it.
+- The Python Pelagic's shortcuts: Ctrl+F, Ctrl+G or F3 and Ctrl+Shift+G or Shift+F3 (find in page), Ctrl+U (view source),
+  Ctrl+S (save page), Ctrl+O (open a file), Ctrl+Shift+S (screenshot), F9 (reader view), Alt+Shift+R (add to the reading
+  list), Ctrl+Shift+E (split view), Ctrl+Shift+N (private window), Ctrl+Shift+Delete (delete browsing data),
+  Ctrl+Shift+B (bookmarks bar), Ctrl+Shift+T (reopen a closed tab), Ctrl+1 to Ctrl+9, Ctrl+Tab and Ctrl+PageUp/PageDown
+  (move between tabs; with Shift, Ctrl+PageUp/PageDown move the tab), Alt+Home (home page) and Ctrl+, (settings). A web page's own
+  Ctrl+F, Ctrl+S and the like still win: the browser only takes a key the page left alone.
 
 Not checked yet: the AI panel, the resource limiter and the downloads bubble with a keyboard or a screen reader, and
 any screen reader by ear.
@@ -46,9 +55,9 @@ The first start reads the Python Pelagic's profile (`%LOCALAPPDATA%\AtlasBrowser
 
 | | What |
 | --- | --- |
-| Copied | Bookmarks and bookmark folders; homepage, search engine, bookmarks bar, ad blocker and blocked-domain settings; saved passwords, addresses and cards; extensions; automations |
+| Copied | Bookmarks and bookmark folders; homepage, search engine, bookmarks bar, ad blocker and blocked-domain settings; the reading list and reader look; the tabs that were open (with pins and groups); which AI service and model, your own AI services, always-on instruction sets and the token-saving switches; saved passwords, addresses and cards; extensions; automations |
 | Used, not copied | API keys saved there (read at each start, as are keys in environment variables); the homepage background picture (shown from the Python folder until you choose another) |
-| Not brought over | History, cookies and website sign-ins, named profiles, open tabs |
+| Not brought over | History, cookies and website sign-ins, named profiles, workspaces |
 
 Passwords, addresses, cards and extensions are copied only if this profile has none; saved passwords never go into a
 profile chosen with `PELAGIC_HOME`.
@@ -77,6 +86,10 @@ Settings → Proxy and VPN covers both the web pages and these requests (`src/ne
 - `src/intercept.rs`: request blocking (WebView2 `WebResourceRequested`).
 - `src/downloads.rs`: downloads, on the engine's own controls.
 - `src/netproxy.rs`: the proxy setting, for the engine and for Pelagic's own requests.
+- `src/session.rs` (restoring tabs, pins, window place), `src/workspaces.rs`, `src/split.rs`, `src/private.rs` (private
+  window: a separate process with a throw-away profile), `src/translate.rs`, `src/pagetools.rs` (find, screenshots,
+  PDF, reader, picture-in-picture), `src/features/reading.rs` and `src/features/privacy.rs` (Delete browsing data,
+  token usage and `usage.log`): what came over from the Python Pelagic.
 - `src/features/`: one file per feature (see `features/mod.rs`); `tools/HELPER_RULES.md` describes how to work on them
   in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
 - `crates/netfilter`: ad-block filter engine and domain blocklists.

@@ -11,8 +11,11 @@
 //! | `pelagic://history` | [`history_page`] | [`history`] |
 //! | `pelagic://bookmarks` | [`bookmarks_page`] | [`bookmarks`] |
 //! | `pelagic://downloads` | [`downloads_page`] | [`downloads`] |
+//! | `pelagic://reading-list` | [`reading_list_page`] | [`readinglist`] |
+//! | `pelagic://clear`, `pelagic://usage` | [`clear_data_page`], [`usage_page`] | [`privacy`] |
 //! | unsafe-site warning | [`unsafe_site_page`] | [`safety`] |
 //! | reader view | [`reader_page`] | [`reader`] |
+//! | a Markdown or text file from the computer | [`file_page`] | [`fileview`] |
 //!
 //! Commands shared by the library pages (history, bookmarks, downloads):
 //! - `{cmd:"open", url, new_tab: bool}` — open a URL (middle or Ctrl+click sets `new_tab`). The app must vet the
@@ -30,15 +33,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod bookmarks;
 pub mod downloads;
+pub mod fileview;
 pub mod history;
+pub mod privacy;
 pub mod reader;
+pub mod readinglist;
 pub mod safety;
 pub mod start;
 
 pub use bookmarks::{Bookmark, bookmarks_page};
 pub use downloads::{Download, DownloadState, downloads_page, human_size, human_time};
+pub use fileview::{FilePage, file_page};
 pub use history::{HistoryEntry, history_page};
+pub use privacy::{ClearInfo, UsageEntry, UsageInfo, UsageProvider, clear_data_page, usage_page};
 pub use reader::{READER_JS, ReaderArticle, ReaderPrefs, reader_page};
+pub use readinglist::{ReadingItem, reading_list_page};
 pub use safety::{UnsafeKind, unsafe_site_page};
 pub use start::{
     HomeSettings, MAX_SHORTCUTS, Shortcut, StartEnv, host_of, most_visited, normalize_url, start_page,
@@ -259,6 +268,9 @@ pub(crate) enum Library {
     History,
     Bookmarks,
     Downloads,
+    Reading,
+    /// A page that isn't one of the four (Delete browsing data, Token usage): none is marked as the current one.
+    Other,
 }
 
 /// The shell of a library page (history, bookmarks, downloads): dark ocean background, header with the mark,
@@ -269,6 +281,7 @@ pub(crate) fn library_shell(which: Library, title: &str, extra_css: &str, body: 
         (Library::History, "History", "pelagic://history"),
         (Library::Bookmarks, "Bookmarks", "pelagic://bookmarks"),
         (Library::Downloads, "Downloads", "pelagic://downloads"),
+        (Library::Reading, "Reading list", "pelagic://reading-list"),
     ]
     .iter()
     .map(|(k, label, url)| {

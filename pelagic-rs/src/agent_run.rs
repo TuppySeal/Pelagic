@@ -249,10 +249,12 @@ impl App {
         self.agent_run += 1;
         self.panel_state.busy = true;
         self.panel_js("busy", &[json!(true), json!(format!("Agent working with {} · {}…", provider.name, provider.model))]);
+        self.more.agent_task = task.clone();
         let mut a = Agent::new(task, settings);
         let next = a.start(&self.page_state());
         self.agent = Some(a);
-        self.agent_provider = Some((provider, key, Arc::new(ai::Meter::new())));
+        // (the task's meter counts into the session's, which the Token usage page shows)
+        self.agent_provider = Some((provider, key, Arc::new(ai::Meter::with_parent(crate::features::privacy::session()))));
         self.drive(next);
     }
 
@@ -311,6 +313,10 @@ impl App {
                     let _ = v.evaluate_script(pagejs::AGENT_BADGE_OFF);
                 }
                 let usage = self.agent_provider.as_ref().map(|(_, _, m)| m.summary()).unwrap_or_default();
+                // the finished task goes into the usage log (once: the provider is let go of)
+                if let Some((p, _, m)) = self.agent_provider.take() {
+                    self.log_ai_task("agent", &p, &self.more.agent_task, &m, f.status.as_str());
+                }
                 if f.status != agent::Status::Stopped || !f.message.is_empty() {
                     let who = match f.status { agent::Status::Error => "Error", agent::Status::Failed => "Pelagic (couldn't finish)", _ => "Pelagic" };
                     self.panel_js("say", &[json!(who), json!(f.message), json!(if f.status == agent::Status::Error { "err" } else { "" })]);

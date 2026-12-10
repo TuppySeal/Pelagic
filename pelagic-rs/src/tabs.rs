@@ -82,12 +82,14 @@ impl App {
     }
 
     pub(crate) fn close_others(&mut self, keep: u32) {
-        let closing = others(&self.tab_order(), keep, &self.selected_tabs());
+        let mut closing = others(&self.tab_order(), keep, &self.selected_tabs());
+        closing.retain(|id| !self.tabs.iter().any(|t| t.id == *id && t.pinned)); // pinned tabs stay
         self.close_many(&closing);
     }
 
     pub(crate) fn close_to_the_right(&mut self, of: u32) {
-        let closing = to_the_right(&self.tab_order(), of);
+        let mut closing = to_the_right(&self.tab_order(), of);
+        closing.retain(|id| !self.tabs.iter().any(|t| t.id == *id && t.pinned));
         self.close_many(&closing);
     }
 

@@ -93,8 +93,8 @@ pub fn data_dir() -> PathBuf {
 }
 
 fn python_profile() -> Option<PathBuf> {
-    if cfg!(test) || crate::test_offscreen() {
-        return None; // tests never read the user's own data
+    if cfg!(test) || crate::test_offscreen() || crate::private::is_private() {
+        return None; // tests never read the user's own data, and a private window brings nothing over
     }
     let base = dirs::data_local_dir()?;
     let p = base.join("AtlasBrowser");
@@ -295,9 +295,14 @@ impl Store {
         std::mem::take(&mut self.problems)
     }
 
-    /// First start: bring over bookmarks and look-and-feel settings from the Python Pelagic profile (read only).
+    /// First start: bring over bookmarks, look-and-feel settings, the reading list, the open tabs and the AI choices from
+    /// the Python Pelagic profile (read only).
     fn import_python_profile(&mut self) {
         let Some(py) = python_profile() else { return };
+        self.import_from(&py);
+    }
+
+    fn import_from(&mut self, py: &Path) {
         if self.bookmarks.is_empty() {
             if let Some(v) = read_json(&py.join("bookmarks.json")) {
                 if let Ok(b) = serde_json::from_value::<Vec<Bookmark>>(v) {
@@ -316,7 +321,12 @@ impl Store {
             for (k, v) in s {
                 let keep = k.starts_with("home_")
                     || matches!(k.as_str(), "search_engine" | "bookmarks_bar" | "adblock" | "adblock_allow"
-                        | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls");
+                        | "domain_block" | "blocked_domains" | "allowed_domains" | "blocklist_urls"
+                        // the reading list and reader look, the tabs that were open (pinned ones and groups too)
+                        | "reading_list" | "reader_theme" | "reader_size" | "reader_font" | "session" | "session_layout"
+                        // which AI service and model, the always-on instructions, and the savings switches
+                        | "selected" | "custom" | "overrides" | "price_overrides" | "token_saver" | "no_context"
+                        | "core_sets" | "core_instructions" | "core_active" | "core_enabled" | "humanize" | "batch");
                 if keep {
                     self.settings.insert(k, v);
                 }
@@ -466,6 +476,15 @@ impl Store {
 
     pub fn clear_history(&mut self) {
         self.history.clear();
+        self.save(Data::History);
+    }
+
+    /// Forgets the pages last visited after `since` (Unix seconds), or all of them when it is None.
+    pub fn clear_history_since(&mut self, since: Option<f64>) {
+        match since {
+            Some(t) => self.history.retain(|e| e.last < t),
+            None => self.history.clear(),
+        }
         self.save(Data::History);
     }
 
@@ -636,6 +655,34 @@ mod tests {
         s.autosave(); // a failed write is retried at once, not at the next checkpoint
         assert!(s.unsaved().is_empty());
         assert!(f.read("history.json").contains("one.example"));
+    }
+
+    #[test]
+    fn the_python_pelagics_tabs_reading_list_and_ai_choices_come_over() {
+        let py = Folder::new("python");
+        fs::write(py.0.join("settings.json"), r#"{
+            "home_bg": "x", "search_engine": "duck", "running": true, "window": "qt-blob",
+            "session": ["https://a.example/", "https://b.example/"],
+            "session_layout": {"tabs": [{"pinned": true, "group": null}, {"pinned": false, "group": null}], "groups": {}, "split": null},
+            "reading_list": [{"url": "https://r.example/", "title": "R", "added": 1.0, "read": false}],
+            "selected": "anthropic", "custom": [{"id": "mine", "base_url": "http://localhost:1/v1"}], "core_sets": [], "token_saver": false,
+            "api_key_gemini": "SECRET"
+        }"#).unwrap();
+        let home = Folder::new("manta");
+        let mut s = Store::open(home.0.clone());
+        s.import_from(&py.0);
+        assert_eq!(s.get("session").as_array().map(|a| a.len()), Some(2));
+        assert_eq!(s.get("session_layout")["tabs"][0]["pinned"], true);
+        assert_eq!(s.get("reading_list")[0]["title"], "R");
+        assert_eq!(s.get_str("selected"), "anthropic");
+        assert_eq!(s.get_str("search_engine"), "duck");
+        assert!(!s.get_bool("token_saver", true));
+        assert_eq!(s.get("custom")[0]["id"], "mine");
+        // what belongs to the running Python app, or to its window, or is a secret, stays there
+        for k in ["running", "api_key_gemini"] {
+            assert!(s.get(k).is_null(), "{k} is not imported");
+        }
+        assert_ne!(s.get("window"), json!("qt-blob"), "the Python Pelagic's window state is not imported");
     }
 
     #[test]

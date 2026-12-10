@@ -204,7 +204,7 @@ impl App {
     }
 
     /// Reads the current page (unless No context is on), then asks the AI on a worker thread.
-    fn ask(&mut self, text: String, with_page: bool) {
+    pub(crate) fn ask(&mut self, text: String, with_page: bool) {
         if self.panel_state.busy || text.trim().is_empty() {
             return;
         }
@@ -281,15 +281,20 @@ impl App {
             self.panel_state.chat_id = ai::new_session_id();
         }
         let chat_id = self.panel_state.chat_id.clone();
-        let session = self.panel_state.session.get_or_insert_with(|| Arc::new(Meter::new())).clone();
+        // (one meter for everything the AI does in this run: chat, agent, translation; the Token usage page shows it)
+        let session = self.panel_state.session.get_or_insert_with(crate::features::privacy::session).clone();
         let proxy = self.proxy.clone();
         let label = format!("{} · {}", provider.name, provider.model);
+        let root = self.store.lock().unwrap().root.clone();
+        let task = messages.last().map(|m| m.content.clone()).unwrap_or_default();
         std::thread::spawn(move || {
             let meter = Meter::with_parent(session.clone());
             let out = ai::chat_with(&provider, &key, &messages, &ai::ChatOptions {
                 system: &system, max_tokens: if saving { 2048 } else { 4096 }, meter: Some(&meter), fresh_from,
                 session: &chat_id, ..Default::default()
             }).map_err(|e| e.to_string());
+            crate::features::privacy::log_task(&root, "chat", &provider.id, &provider.model, &task, &meter,
+                                               if out.is_ok() { "done" } else { "error" });
             let usage = format!("{} · session {}", meter.short(), session.short());
             let _ = proxy.send_event(Ev::AiDone { turn, result: out.map(|t| (label, t)), usage });
         });

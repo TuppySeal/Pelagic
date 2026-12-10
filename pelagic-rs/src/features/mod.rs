@@ -20,6 +20,8 @@
 pub mod automations;
 pub mod passwords;
 pub mod platform;
+pub mod privacy;
+pub mod reading;
 pub mod userscripts;
 
 use crate::App;
@@ -46,18 +48,23 @@ impl App {
         userscripts::start(self);
         automations::start(self);
         platform::start(self);
+        crate::localfiles::start(self);
     }
 
     pub fn features_init_scripts(&mut self) -> Vec<String> {
-        let mut v = passwords::init_scripts(self);
-        v.extend(userscripts::init_scripts(self));
+        // (a private window fills in no passwords and runs no extensions)
+        let mut v = if crate::private::is_private() { vec![] } else { passwords::init_scripts(self) };
+        if !crate::private::is_private() {
+            v.extend(userscripts::init_scripts(self));
+        }
         v.extend(automations::init_scripts(self));
         v.extend(platform::init_scripts(self));
         v
     }
 
     pub fn features_nav_checks(&mut self) -> Vec<NavCheck> {
-        [passwords::nav_check(self), userscripts::nav_check(self), automations::nav_check(self), platform::nav_check(self)]
+        [passwords::nav_check(self), userscripts::nav_check(self), automations::nav_check(self), platform::nav_check(self),
+         crate::localfiles::nav_check(self)]
             .into_iter().flatten().collect()
     }
 
@@ -87,6 +94,8 @@ impl App {
             .or_else(|| userscripts::internal_command(self, msg))
             .or_else(|| automations::internal_command(self, msg))
             .or_else(|| platform::internal_command(self, msg))
+            .or_else(|| reading::internal_command(self, msg))
+            .or_else(|| privacy::internal_command(self, msg))
     }
 
     pub fn features_infobar(&mut self, id: &str, cmd: &str) {
@@ -94,6 +103,7 @@ impl App {
         userscripts::infobar(self, id, cmd);
         automations::infobar(self, id, cmd);
         platform::infobar(self, id, cmd);
+        reading::infobar(self, id, cmd);
     }
 
     pub fn features_agent_step(&mut self, tab: agent::TabId, step: &agent::Step) -> Option<agent::ActionResult> {
@@ -112,6 +122,7 @@ impl App {
         userscripts::exit(self);
         automations::exit(self);
         platform::exit(self);
+        crate::localfiles::exit(self);
     }
 }
 
@@ -120,4 +131,6 @@ pub fn features_serve(store: &Store, name: &str, query: &str) -> Option<String> 
         .or_else(|| userscripts::serve(store, name, query))
         .or_else(|| automations::serve(store, name, query))
         .or_else(|| platform::serve(store, name, query))
+        .or_else(|| reading::serve(store, name, query))
+        .or_else(|| privacy::serve(store, name, query))
 }

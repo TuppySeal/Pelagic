@@ -482,7 +482,7 @@ pub fn handle(app: &mut App, msg: &Value) -> Effect {
     }
 }
 
-fn open_path(path: &str, reveal: bool) {
+pub(crate) fn open_path(path: &str, reveal: bool) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -182,7 +182,7 @@ impl App {
         let t = &self.tabs[i];
         Facts {
             url: t.url.clone(),
-            on_screen: i == self.active && !self.minimized,
+            on_screen: self.on_screen(i),
             loading: t.loading,
             asleep: t.view.is_none(),
             audible: t.rest.last_sound.is_some_and(|s| s.elapsed() < SOUND_LINGERS),
@@ -197,15 +197,27 @@ impl App {
 
     /// Notes which tabs are playing sound right now, and which paused ones something woke up.
     fn listen_for_sound(&mut self) {
+        let mut changed = false;
         for t in &mut self.tabs {
-            let Some(v) = &t.view else { continue };
+            let Some(v) = &t.view else {
+                changed |= std::mem::take(&mut t.playing);
+                continue;
+            };
             if t.rest.paused && !resources::is_paused(v) {
                 t.rest.paused = false; // (a script from the app resumed it)
             }
             // a paused page makes no sound
-            if !t.rest.paused && resources::is_playing_audio(v) {
+            let playing = !t.rest.paused && resources::is_playing_audio(v);
+            if playing {
                 t.rest.last_sound = Some(Instant::now());
             }
+            if playing != t.playing {
+                t.playing = playing;
+                changed = true; // the tab strip shows a speaker on the tab
+            }
+        }
+        if changed {
+            self.render();
         }
     }
 
@@ -222,7 +234,7 @@ impl App {
         let (now, speed) = (Instant::now(), speed());
         let mut slept = false;
         for i in 0..self.tabs.len() {
-            let on_screen = i == self.active && !self.minimized;
+            let on_screen = self.on_screen(i); // (the tab beside it in a split view is on screen too)
             let rest = &mut self.tabs[i].rest;
             if on_screen {
                 rest.hidden = None;
@@ -305,7 +317,7 @@ impl App {
 
     fn paused_tab(&mut self, id: u32, ok: bool) {
         let Some(i) = self.index_of(id) else { return };
-        let shown = i == self.active && !self.minimized;
+        let shown = self.on_screen(i);
         let t = &mut self.tabs[i];
         t.rest.pausing = false;
         if shown {
@@ -339,10 +351,13 @@ impl App {
         }
         let (id, url, zoom, page_url) =
             (self.tabs[i].id, self.tabs[i].url.clone(), self.tabs[i].zoom, self.tabs[i].page_url.clone());
-        let visible = i == self.active && !self.minimized;
+        let visible = self.on_screen(i);
         let Some(view) = self.build_view(id, &url, visible, page_url) else { return };
         if zoom != 1.0 {
             let _ = view.zoom(zoom);
+        }
+        if self.tabs[i].muted {
+            resources::set_muted(&view, true); // a tab that was muted stays muted after a nap
         }
         let t = &mut self.tabs[i];
         t.view = Some(view);

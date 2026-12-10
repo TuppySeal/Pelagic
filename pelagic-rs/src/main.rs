@@ -8,6 +8,7 @@
 mod agent_run;
 mod apikeys;
 mod devtools;
+mod dialogs;
 mod downloads;
 mod downloads_ui;
 mod favicons;
@@ -15,15 +16,23 @@ mod features;
 mod fullscreen;
 mod intercept;
 mod limiter;
+mod localfiles;
+mod more;
 mod netproxy;
 mod oauth;
 mod openas;
 mod pages_glue;
+mod pagetools;
 mod panel;
+mod private;
 mod resources;
 mod rest;
+mod session;
+mod split;
 mod store;
 mod tabs;
+mod translate;
+mod workspaces;
 
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -31,7 +40,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use store::{INTERNAL_PREFIX, Store, display_url, is_internal, to_url};
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     window::{Window, WindowBuilder},
@@ -47,17 +56,23 @@ pub const APP_NAME: &str = "Pelagic: Project Manta";
 const TOOLBAR_H: f64 = 76.0; // tab strip + toolbar
 const MARKS_H: f64 = 28.0; // bookmarks bar
 const INFOBAR_H: f64 = 36.0; // "Save password?" and similar bars
+const FIND_H: f64 = 38.0; // the find bar (Ctrl+F)
 
-/// Sent to every web page: forwards browser shortcuts to the app (pages can't see the app otherwise).
+/// Sent to every web page: forwards browser shortcuts to the app (pages can't see the app otherwise). The ones a
+/// browser keeps for itself (tabs, windows, full screen) are taken before the page sees them; the others only when
+/// the page didn't use the key itself (it didn't call preventDefault), so web apps keep their own Ctrl+F and Ctrl+S.
+/// Keep the names in step with `shortcut` in chrome.html (a test checks that).
 const PAGE_SCRIPT: &str = r#"
 (() => {
   if (window.top !== window) return;
-  const shortcut = (e) => {
+  const reserved = (e) => {
     const c = e.ctrlKey, s = e.shiftKey, k = (e.key || '').toLowerCase();
     if (c && s && k === 't') return 'reopen';
     if (c && s && k === 'o') return 'bookmarks';
     if (c && s && k === 'a') return 'panel';
     if (c && s && k === 'l') return 'limiter';
+    if (c && s && k === 'n') return 'private_window';
+    if (c && s && k === 'w') return 'close_window';
     if (c && k === 't') return 'new_tab';
     if (c && k === 'w') return 'close';
     if (c && k === 'l') return 'address';
@@ -65,14 +80,44 @@ const PAGE_SCRIPT: &str = r#"
     if (c && k === 'h') return 'history';
     if (c && k === 'j') return 'downloads';
     if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
+    if (c && e.key === 'PageDown') return s ? 'tab_move_right' : 'next_tab';
+    if (c && e.key === 'PageUp') return s ? 'tab_move_left' : 'prev_tab';
+    if (c && !s && /^[1-9]$/.test(e.key)) return 'tab_' + e.key;
     if (e.key === 'F12') return 'devtools';
     if (e.key === 'F11') return 'fullscreen';
     return '';
   };
-  window.addEventListener('keydown', (e) => {
-    const k = shortcut(e);
+  const optional = (e) => {
+    const c = e.ctrlKey, s = e.shiftKey, a = e.altKey, k = (e.key || '').toLowerCase();
+    if (c && !s && k === 'f') return 'find';
+    if ((c && !s && k === 'g') || (e.key === 'F3' && !s)) return 'find_next';
+    if ((c && s && k === 'g') || (e.key === 'F3' && s)) return 'find_prev';
+    if (c && !s && k === 'u') return 'view_source';
+    if (c && !s && k === 's') return 'save_page';
+    if (c && !s && k === 'o') return 'open_file';
+    if (c && s && k === 's') return 'screenshot';
+    if (c && s && k === 'b') return 'bookmarks_bar';
+    if (c && s && k === 'e') return 'split_view';
+    if (c && s && e.key === 'Delete') return 'clear_data';
+    if (c && !s && e.key === ',') return 'settings';
+    if (a && s && !c && k === 'r') return 'reading_add';
+    if (a && !c && e.key === 'Home') return 'home';
+    if (e.key === 'F9') return 'reader';
+    return '';
+  };
+  const send = (k, e) => {
     if (k && window.ipc) { e.preventDefault(); e.stopPropagation(); window.ipc.postMessage(JSON.stringify({cmd: 'key', key: k})); }
+  };
+  // The optional shortcuts wait for the page's own handlers. Listeners on the same target run in the order they were
+  // added, so this one is added again at every key press (the capture phase comes first): it is then the last of the
+  // page's handlers on `window` and sees a preventDefault from any of them.
+  const late = (e) => { if (!e.defaultPrevented) send(optional(e), e); };
+  window.addEventListener('keydown', (e) => {
+    window.removeEventListener('keydown', late);
+    window.addEventListener('keydown', late);
+    send(reserved(e), e);
   }, true);
+  window.addEventListener('keydown', late);
 })();
 "#;
 
@@ -142,6 +187,12 @@ pub struct Tab {
     pub came_from: Option<u32>,
     /// A page has appeared in it.
     pub shown: bool,
+    /// Pinned: at the start of the strip, small, without a close button (session.rs).
+    pub pinned: bool,
+    /// Its sound is turned off.
+    pub muted: bool,
+    /// Sound is coming out of it now.
+    pub playing: bool,
 }
 
 impl Tab {
@@ -221,6 +272,16 @@ pub struct App {
     page_fs: Option<u32>,
     /// The window was made full screen for that page (so it goes back when the page is done), not already by F11.
     page_fs_window: bool,
+    /// The find bar is showing (Ctrl+F), what it searches for, and whether capitals matter (pagetools.rs).
+    find_open: std::cell::Cell<bool>,
+    find_text: String,
+    find_case: bool,
+    /// The file the "Saved …" notice is about (pagetools.rs).
+    last_saved: Option<PathBuf>,
+    /// Ctrl+Shift+W: the window is to close, as if its close button had been pressed.
+    want_quit: bool,
+    /// Translated pages and the other state of the features from the Python Pelagic (more.rs).
+    more: more::More,
 }
 
 fn content_rect(window: &Window, bar: bool, panel: bool) -> Rect {
@@ -246,24 +307,26 @@ fn panel_rect(window: &Window, bar: bool) -> Rect {
 }
 
 fn chrome_rect(window: &Window, bar: bool) -> Rect {
-    chrome_rect_with(window, bar, false)
+    chrome_rect_with(window, bar, 0.0)
 }
 
-fn chrome_rect_with(window: &Window, bar: bool, infobar: bool) -> Rect {
+/// The toolbar's view: the tab strip, the toolbar, the bookmarks bar, and `rows` more height for the bars under them
+/// (the notice bar, the find bar: `App::rows_h`).
+fn chrome_rect_with(window: &Window, bar: bool, rows: f64) -> Rect {
     let scale = window.scale_factor();
     let size = window.inner_size().to_logical::<f64>(scale);
-    let h = TOOLBAR_H + if bar { MARKS_H } else { 0.0 } + if infobar { INFOBAR_H } else { 0.0 };
+    let h = TOOLBAR_H + if bar { MARKS_H } else { 0.0 } + rows;
     Rect { position: LogicalPosition::new(0.0, 0.0).into(), size: LogicalSize::new(size.width, h).into() }
 }
 
-/// Moves a rect down by the info bar's height when it's showing.
-fn below_infobar(mut r: Rect, infobar: bool, window: &Window) -> Rect {
-    if infobar {
+/// Moves a rect down by the height of the bars under the toolbar (`rows`, see `App::rows_h`).
+fn below_infobar(mut r: Rect, rows: f64, window: &Window) -> Rect {
+    if rows > 0.0 {
         let scale = window.scale_factor();
         let pos = r.position.to_logical::<f64>(scale);
         let size = r.size.to_logical::<f64>(scale);
-        r.position = LogicalPosition::new(pos.x, pos.y + INFOBAR_H).into();
-        r.size = LogicalSize::new(size.width, (size.height - INFOBAR_H).max(0.0)).into();
+        r.position = LogicalPosition::new(pos.x, pos.y + rows).into();
+        r.size = LogicalSize::new(size.width, (size.height - rows).max(0.0)).into();
     }
     r
 }
@@ -281,6 +344,11 @@ fn downloads_dir() -> PathBuf {
 impl App {
     fn bar_visible(&self) -> bool {
         self.store.lock().unwrap().get_bool("bookmarks_bar", true)
+    }
+
+    /// The height of the bars under the toolbar that are showing: the notice bar and the find bar.
+    pub(crate) fn rows_h(&self) -> f64 {
+        (if self.infobar_open.get() { INFOBAR_H } else { 0.0 }) + (if self.find_open.get() { FIND_H } else { 0.0 })
     }
 
     fn home_url(&self) -> String {
@@ -303,7 +371,7 @@ impl App {
         let view = self.build_view(id, &url, !background || self.tabs.is_empty(), page_url.clone())?;
         self.tabs.push(Tab { id, view: Some(view), rest: Default::default(), title: String::new(), url: url.clone(),
                              loading: true, loads: 0, blocked: 0, zoom: 1.0, page_url, blocked_target: None, came_from: None,
-                             shown: false });
+                             shown: false, pinned: false, muted: false, playing: false });
         if !background || self.tabs.len() == 1 {
             self.select(self.tabs.len() - 1);
         }
@@ -347,6 +415,7 @@ impl App {
             .with_url(url)
             .with_bounds(bounds)
             .with_visible(visible)
+            .with_incognito(private::is_private()) // a private window's pages leave nothing behind
             .with_devtools(true)
             .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
@@ -426,6 +495,10 @@ impl App {
         if let Err(e) = fullscreen::watch(&view, id, self.ui()) {
             eprintln!("a video's full screen won't fill the window in this tab: {e}");
         }
+        #[cfg(windows)]
+        if let Err(e) = split::watch_focus(&view, id, self.ui()) {
+            eprintln!("clicking the other half of a split view won't switch to its tab: {e}");
+        }
         self.slow_new_view(&view);
         Some(view)
     }
@@ -453,19 +526,31 @@ impl App {
         }
         if i != self.active {
             self.marked.clear(); // moving to another tab ends a selection
+            self.find_close(); // so does the find bar: its highlights belong to the page being left
         }
         if self.page_fs.is_some_and(|id| id != self.tabs[i].id) {
             self.end_page_fullscreen(true); // another tab's page can't stay full screen behind this one
         }
         self.active = i;
         self.wake(i);
+        // in a split view the tab beside this one stays on screen
+        let beside = self.split_partner(i);
+        if let Some(j) = beside {
+            self.wake(j);
+        }
         for (n, t) in self.tabs.iter().enumerate() {
-            if n != i && let Some(v) = &t.view {
+            if n != i && Some(n) != beside && let Some(v) = &t.view {
                 let _ = v.set_visible(false);
             }
         }
         if !self.minimized {
             self.show_tab(i);
+            if let Some(j) = beside {
+                self.show_tab(j);
+            }
+        }
+        if self.more.split.is_some() || self.more.halved.get() {
+            self.layout_content(); // (a split is laid out in halves, and the pages that were are given the whole page back)
         }
         if let Some(v) = &self.tabs[i].view {
             let _ = v.focus();
@@ -481,7 +566,11 @@ impl App {
         if self.page_fs == Some(self.tabs[i].id) {
             self.end_page_fullscreen(false); // its page is going away: the window goes back first
         }
+        if i == self.active {
+            self.find_close();
+        }
         let tab = self.tabs.remove(i);
+        self.more.tab_gone(tab.id); // (also ends a split view that the tab was half of)
         // closing a tab beside the one on screen leaves the selection; closing that one ends it
         let mut keep = if i == self.active { Default::default() } else { std::mem::take(&mut self.marked) };
         keep.remove(&tab.id);
@@ -517,7 +606,7 @@ impl App {
         self.layout_overlay();
         let bar = self.bar_visible();
         if self.page_fs.is_none() {
-            let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.infobar_open.get()));
+            let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.rows_h()));
         }
         self.layout_content();
     }
@@ -528,15 +617,24 @@ impl App {
         if self.page_fs.is_some() {
             return self.window_rect();
         }
-        below_infobar(content_rect(&self.window, self.bar_visible(), self.side_open()), self.infobar_open.get(), &self.window)
+        below_infobar(content_rect(&self.window, self.bar_visible(), self.side_open()), self.rows_h(), &self.window)
     }
 
     fn layout_content(&self) {
         let bar = self.bar_visible();
-        let ib = self.infobar_open.get();
+        let ib = self.rows_h();
         let r = self.page_rect();
-        for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
-            let _ = v.set_bounds(r);
+        // a split view puts its two pages side by side
+        let halves = self.split_on_screen().map(|pair| (pair, split::halves(r, self.window.scale_factor())));
+        self.more.halved.set(halves.is_some());
+        for t in &self.tabs {
+            let Some(v) = &t.view else { continue };
+            let at = match &halves {
+                Some(([left, _], (a, _))) if t.id == *left => *a,
+                Some(([_, right], (_, b))) if t.id == *right => *b,
+                _ => r,
+            };
+            let _ = v.set_bounds(at);
         }
         let side = below_infobar(panel_rect(&self.window, bar), ib, &self.window);
         let shown = self.page_fs.is_none(); // a full-screen page has the window to itself
@@ -591,6 +689,7 @@ impl App {
         let web = url.starts_with("http://") || url.starts_with("https://");
         let groups = &self.features.platform.groups;
         let selected = self.selected_tabs();
+        let workspace = workspaces::current(&store.get(workspaces::CURRENT_KEY));
         let state = json!({
             "tabs": self.tabs.iter().enumerate().map(|(n, t)| {
                 let g = groups.of(t.id);
@@ -602,6 +701,10 @@ impl App {
                     "active": n == self.active,
                     "asleep": t.view.is_none(),
                     "selected": selected.contains(&t.id),
+                    "pinned": t.pinned,
+                    "muted": t.muted,
+                    "playing": t.playing,
+                    "host": favicons::host_of(&t.url),
                     "group": self.features_tab_group(t.id),
                     "groupId": g.map(|g| g.id.clone()),
                     "groupName": g.map(|g| g.name.clone()),
@@ -622,14 +725,37 @@ impl App {
             "downloadsWaiting": self.downloads.lock().map(|d| d.iter().filter(|i| i.state == "confirm").count()).unwrap_or(0),
             "limited": limiter::Limits::read(&store).any(),
             "barVisible": store.get_bool("bookmarks_bar", true),
+            "translated": cur.is_some_and(|t| self.more.translated.contains(&t.id)),
+            "translateTo": store.get_str("translate_to"),
+            "languages": translate::LANGUAGES,
+            "private": private::is_private(),
+            "split": self.more.split,
+            "workspace": workspace,
+            "workspaces": workspaces::names(&workspaces::all(&store.get(workspaces::KEY)), &workspace),
             "bookmarks": store.bookmarks.iter().filter(|b| b.folder.is_none()).take(40)
                 .map(|b| json!({"url": b.url, "title": b.title, "icon": favicons::data_uri(&store.root, &b.url)}))
                 .collect::<Vec<_>>(),
         });
-        let title = cur.map(|t| if t.title.is_empty() { APP_NAME.to_string() } else { format!("{} - {APP_NAME}", t.title) });
+        let badge = if private::is_private() { " (Private)" } else { "" };
+        let title = cur.map(|t| if t.title.is_empty() { format!("{APP_NAME}{badge}") } else { format!("{} - {APP_NAME}{badge}", t.title) });
+        // The toolbar keeps each site's logo for the tab strip: it is sent once, when the site first has one.
+        let mut icons = serde_json::Map::new();
+        {
+            let mut sent = self.more.icons_sent.borrow_mut();
+            for t in &self.tabs {
+                if let Some(host) = favicons::host_of(&t.url)
+                    && !sent.contains(&host)
+                    && let Some(uri) = favicons::data_uri(&store.root, &t.url)
+                {
+                    sent.insert(host.clone());
+                    icons.insert(host, json!(uri));
+                }
+            }
+        }
         drop(store);
-        self.window.set_title(&title.unwrap_or_else(|| APP_NAME.into()));
-        let _ = self.chrome.evaluate_script(&format!("window.render && window.render({state})"));
+        self.window.set_title(&title.unwrap_or_else(|| format!("{APP_NAME}{badge}")));
+        let icons = if icons.is_empty() { String::new() } else { format!("window.siteIcons && window.siteIcons({});", Value::Object(icons)) };
+        let _ = self.chrome.evaluate_script(&format!("{icons}window.render && window.render({state})"));
     }
 
     fn navigate_current(&mut self, url: &str) {
@@ -678,8 +804,10 @@ impl App {
             }
             "address" => self.focus_address(false),
             "reload" => {
+                let url = self.tabs.get(self.active).map(|t| t.url.clone()).unwrap_or_default();
                 if let Some(v) = self.current_view() {
-                    let _ = v.reload();
+                    // a Markdown or text file Pelagic shows itself is read again, so changes made to it show
+                    let _ = if localfiles::wants(&url) { v.load_url(&url) } else { v.reload() };
                 }
             }
             "back" => self.script_current("history.back()"),
@@ -729,8 +857,46 @@ impl App {
                     }
                 }
             }
-            _ => {}
+            "bookmarks_bar" => {
+                let on = !self.bar_visible();
+                self.store.lock().unwrap().set("bookmarks_bar", json!(on));
+                self.layout();
+                self.render();
+            }
+            "home" => {
+                let home = self.home_url();
+                self.navigate_current(&home);
+            }
+            "settings" => self.open("pelagic://settings", true),
+            "about" => {
+                let text = format!("{APP_NAME} {}: a tabbed browser with a built-in AI agent. It works with Gemini, Claude, OpenAI, \
+                                    OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama and many more.", env!("CARGO_PKG_VERSION"));
+                self.show_infobar("about", &text, &[("", "OK")]);
+            }
+            "close_window" => self.want_quit = true,
+            "tab_move_left" | "tab_move_right" => self.move_tab(key == "tab_move_right"),
+            // Ctrl+1 … Ctrl+8: that tab; Ctrl+9: the last one
+            k if k.len() == 5 && k.starts_with("tab_") && k[4..].parse::<usize>().is_ok_and(|n| (1..=9).contains(&n)) => {
+                let n: usize = k[4..].parse().unwrap_or(1);
+                let i = if n == 9 { self.tabs.len().saturating_sub(1) } else { n - 1 };
+                if i < self.tabs.len() {
+                    self.select(i);
+                }
+            }
+            other => self.run_tool_key(other),
         }
+    }
+
+    /// Ctrl+Shift+PageUp / PageDown: moves the tab on screen one place along the strip.
+    fn move_tab(&mut self, right: bool) {
+        let i = self.active;
+        let j = if right { i + 1 } else { i.wrapping_sub(1) };
+        if j >= self.tabs.len() || i >= self.tabs.len() {
+            return;
+        }
+        self.tabs.swap(i, j);
+        self.active = j;
+        self.render();
     }
 
     fn script_current(&self, js: &str) {
@@ -754,7 +920,7 @@ impl App {
         /// toolbar: while one is open the chrome covers the whole window, raised above the tabs, with a snapshot of
         /// the page behind the menu (child webviews can't be see-through), and goes back on "popup_close".
         fn open_popup(app: &mut App, data: Value) {
-            let ib = app.infobar_open.get();
+            let ib = app.rows_h();
             let r = below_infobar(content_rect(&app.window, app.bar_visible(), app.side_open()), ib, &app.window);
             let scale = app.window.scale_factor();
             let (pos, size) = (r.position.to_logical::<f64>(scale), r.size.to_logical::<f64>(scale));
@@ -794,6 +960,7 @@ impl App {
         let id = msg["id"].as_u64().map(|v| v as u32);
         match cmd {
             "ready" => {
+                self.more.icons_sent.borrow_mut().clear(); // the toolbar has just started: it has no logos yet
                 self.render();
                 // the first tab was made before the toolbar could take the cursor
                 if self.current().is_some_and(|t| is_internal(&t.url) && display_url(&t.url).is_empty()) {
@@ -826,7 +993,14 @@ impl App {
                 let url = msg["url"].as_str().unwrap_or("").to_string();
                 self.open(&url, msg["newTab"].as_bool().unwrap_or(false));
             }
-            "back" | "forward" | "reload" | "bookmark" | "panel" | "limiter" => self.run_key(cmd),
+            "back" | "forward" | "reload" | "bookmark" | "panel" | "limiter" | "about" => self.run_key(cmd),
+            // the find bar (pagetools.rs)
+            "find" => {
+                let text = msg["text"].as_str().unwrap_or("").to_string();
+                self.find_run(&text, msg["dir"].as_str().unwrap_or("new"), msg["cs"].as_bool().unwrap_or(false));
+            }
+            "find_close" => self.find_close(),
+            "translate" => self.translate_page(msg["lang"].as_str().unwrap_or("")),
             "sleep_tab" => {
                 if let Some(Err(why)) = id.map(|id| self.sleep_tab(id, rest::Asked::ByUser)) {
                     self.show_infobar("stays-awake", &format!("That tab stays awake: {why}."), &[("", "OK")]);
@@ -848,7 +1022,25 @@ impl App {
             }
             c if c.starts_with("group_") || c == "ungroup_tabs" => {
                 if features::platform::internal_command(self, msg).is_some() {
+                    self.unpin_grouped(); // a tab put in a group is no longer pinned
                     self.render();
+                }
+            }
+            // tab menu and strip (session.rs)
+            "tab_split" => id.into_iter().for_each(|id| self.split_with(id)),
+            // workspaces (workspaces.rs)
+            "workspace_switch" => self.workspace_switch(msg["name"].as_str().unwrap_or("")),
+            "workspace_new" => self.workspace_new(msg["name"].as_str().unwrap_or("")),
+            "workspace_rename" => self.workspace_rename(msg["name"].as_str().unwrap_or("")),
+            "workspace_delete" => self.workspace_delete(msg["name"].as_str().unwrap_or("")),
+            "tab_pin" => id.into_iter().for_each(|id| self.pin_tab(id, msg["on"].as_bool().unwrap_or(true))),
+            "tab_mute" => id.into_iter().for_each(|id| self.mute_tab(id, msg["muted"].as_bool().unwrap_or(true))),
+            "tab_duplicate" => id.into_iter().for_each(|id| self.duplicate_tab(id)),
+            "tab_new_after" => id.into_iter().for_each(|id| self.new_tab_after(id)),
+            "tab_reload" => id.into_iter().for_each(|id| self.reload_tab(id)),
+            "tab_move" => {
+                if let (Some(id), Some(to)) = (id, msg["to"].as_u64()) {
+                    self.move_tab_to(id, to as usize);
                 }
             }
             "popup" => {
@@ -878,6 +1070,10 @@ impl App {
                     if !c.is_empty() {
                         self.open(&c, true);
                     }
+                    return;
+                }
+                if id == "saved" {
+                    self.saved_choice(&c);
                     return;
                 }
                 self.features_infobar(&id, &c);
@@ -987,8 +1183,8 @@ impl App {
         let _ = self.chrome.evaluate_script(&format!("window.infobar && window.infobar({})",
                                                      json!({"id": id, "text": text, "buttons": b})));
         let bar = self.bar_visible();
-        let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, true));
         self.infobar_open.set(true);
+        let _ = self.chrome.set_bounds(chrome_rect_with(&self.window, bar, self.rows_h()));
         self.layout_content();
     }
 
@@ -1085,6 +1281,8 @@ impl App {
 
     /// Writes what is waiting to be written, and says if something couldn't be saved or loaded.
     fn save_tick(&mut self) {
+        self.session_save();
+        self.window_save();
         let (problems, stuck) = {
             let Ok(mut store) = self.store.lock() else { return };
             store.autosave();
@@ -1144,6 +1342,8 @@ impl App {
                 }
             }
             Ev::Load { tab, started, url } => {
+                // (the page Pelagic shows for a Markdown or text file stands for the file)
+                let url = localfiles::shown_as(&url).unwrap_or(url);
                 if let Some(i) = self.index_of(tab) {
                     let t = &mut self.tabs[i];
                     t.loading = started;
@@ -1156,8 +1356,9 @@ impl App {
                         t.loads += 1;
                         t.blocked = 0;
                         t.rest.typed = false; // a new page: nothing typed into it yet
-                    } else if !std::mem::take(&mut t.rest.quiet_load) {
-                        // (loading again after sleep is not a new visit)
+                        self.more.page_changed(tab); // and not translated
+                    } else if !std::mem::take(&mut t.rest.quiet_load) && !private::is_private() {
+                        // (loading again after sleep is not a new visit; and a private window keeps no history)
                         let title = t.title.clone();
                         self.store.lock().unwrap().add_history(&url, &title);
                     }
@@ -1251,10 +1452,18 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
     let store = Store::open(store::data_dir());
     let root = store.root.clone();
+    let private = private::is_private();
+    if private {
+        private::mark_in_use(&root);
+    } else {
+        std::thread::spawn(private::sweep_old); // folders of private windows that didn't get to clean up
+    }
     netproxy::apply(&store.get("proxy")); // before any other thread or web view: it changes the environment
-    let lists = netfilter::FilterLists::new(root.join("adblock"));
+    // (a private window shares the filter lists of the profile it came from: public lists, nothing about the user)
+    let lists_root = private::parent_home().filter(|_| private).unwrap_or_else(|| root.clone());
+    let lists = netfilter::FilterLists::new(lists_root.join("adblock"));
     lists.load(false);
-    let blocklists = netfilter::Lists::new(root.join("blocklists"));
+    let blocklists = netfilter::Lists::new(lists_root.join("blocklists"));
     let ready = proxy.clone();
     blocklists.set_on_ready(move || {
         let _ = ready.send_event(Ev::ListsReady);
@@ -1266,6 +1475,17 @@ fn main() -> wry::Result<()> {
         .with_title(APP_NAME)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0));
+    // the size and place of last time (not in test runs, which build their window off screen)
+    let saved_window = (!offscreen && !private).then(|| session::WindowState::from_json(&store.get(session::WINDOW_KEY))).flatten();
+    if let Some(w) = saved_window {
+        wb = wb.with_inner_size(LogicalSize::new(w.w, w.h));
+        let screens: Vec<(i32, i32, u32, u32)> = event_loop.available_monitors()
+            .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+        if w.on_a_screen(&screens) {
+            wb = wb.with_position(PhysicalPosition::new(w.x, w.y));
+        }
+        wb = wb.with_maximized(w.maximized);
+    }
     if offscreen {
         wb = hidden_for_tests(wb);
     }
@@ -1330,18 +1550,31 @@ fn main() -> wry::Result<()> {
         warned_unsaved: false,
         page_fs: None,
         page_fs_window: false,
+        find_open: std::cell::Cell::new(false),
+        find_text: String::new(),
+        find_case: false,
+        last_saved: None,
+        want_quit: false,
+        more: Default::default(),
     };
     app.refresh_domains();
     load_api_keys(&app.api_keys, &root);
     app.limiter_start(); // before any page: the processor cap must be in place when their processes start
+    let only_one = openas::listen(&root, app.ui());
+    // The tabs of last time come back (not in a private window, nor in a second Pelagic on the same profile: the
+    // first one keeps them). Files and addresses the app was started with open after them.
+    app.more.session_on = only_one && !private;
+    let restored = app.more.session_on && app.session_restore();
     if targets.is_empty() {
-        app.new_tab(None, false);
+        if !restored {
+            app.new_tab(None, false);
+        }
     } else {
         for t in targets {
             app.open(&t, true);
         }
     }
-    let only_one = openas::listen(&root, app.ui());
+    app.session_crash_notice(restored);
     #[cfg(windows)]
     openas::windows_apps::rename_old_entries();
     app.features_start();
@@ -1375,7 +1608,9 @@ fn main() -> wry::Result<()> {
                 if app.saved_for_exit() {
                     app.limiter_exit();
                     app.features_exit();
+                    app.session_exit();
                     app.store.lock().unwrap().flush();
+                    app.private_exit();
                     *control_flow = ControlFlow::Exit;
                 }
             }
@@ -1383,6 +1618,14 @@ fn main() -> wry::Result<()> {
                 app.handle(ev);
                 if app.want_downloads_window {
                     app.open_downloads_window(_target);
+                }
+                if std::mem::take(&mut app.want_quit) && app.saved_for_exit() {
+                    app.limiter_exit();
+                    app.features_exit();
+                    app.session_exit();
+                    app.store.lock().unwrap().flush();
+                    app.private_exit();
+                    *control_flow = ControlFlow::Exit;
                 }
             }
             _ => {}
@@ -1467,6 +1710,10 @@ fn load_api_keys(keys: &panel::ApiKeys, root: &std::path::Path) {
         && let Some(py) = dirs::data_local_dir().map(|d| d.join("AtlasBrowser"))
     {
         roots.push(py);
+    }
+    // a private window uses the keys of the profile it was opened from (read only)
+    if let Some(parent) = private::parent_home().filter(|_| private::is_private()) {
+        roots.push(parent);
     }
     let Ok(mut map) = keys.lock() else { return };
     for r in roots {

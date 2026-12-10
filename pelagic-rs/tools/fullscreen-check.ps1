@@ -83,7 +83,9 @@ function Cdp($ws, $method, $params) {
     }
 }
 try {
-    $app = Start-Process (Resolve-Path $Exe).Path -PassThru -RedirectStandardError "$work\app-stderr.txt"
+    # -NoNewWindow: no console window of its own for a debug build (see check-lib.ps1)
+    $app = Start-Process (Resolve-Path $Exe).Path -PassThru -NoNewWindow `
+        -RedirectStandardOutput "$work\app-stdout.txt" -RedirectStandardError "$work\app-stderr.txt"
     $deadline = (Get-Date).AddSeconds(90)
     $chrome = $null; $start = $null
     while ((-not $chrome -or -not $start) -and (Get-Date) -lt $deadline) {

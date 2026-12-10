@@ -202,8 +202,10 @@ pub mod windows_apps {
     const LINK_ID: &str = "PelagicRustPreview.Link";
     const CLIENT: &str = r"Software\Clients\StartMenuInternet\PelagicRustPreview";
     const REGISTERED: &str = r"Software\RegisteredApplications";
+    /// (Markdown and text files open in Pelagic's own readable view: see localfiles.rs)
     pub const FILE_TYPES: &[&str] = &[".htm", ".html", ".shtml", ".xht", ".xhtml", ".mht", ".mhtml", ".pdf", ".svg",
-                                      ".webp", ".png", ".jpg", ".jpeg", ".gif"];
+                                      ".webp", ".png", ".jpg", ".jpeg", ".gif", ".md", ".markdown", ".mdown", ".mkd",
+                                      ".mkdn", ".txt", ".log"];
 
     /// Automated tests keep everything under a throwaway key instead.
     fn root() -> String {
