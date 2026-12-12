@@ -44,6 +44,17 @@ function Eval($ws, $js, [bool]$gesture = $false) {
     if ($o.result.exceptionDetails) { return "EXC: " + $o.result.exceptionDetails.exception.description }
     return $o.result.result.value
 }
+# Presses a key for real (the engine's own input, which the app trusts; a page's scripts can't make one), e.g.
+# Press-Key $page 'f' 'KeyF' 70 2 for Ctrl+F (modifiers: 1 Alt, 2 Ctrl, 8 Shift). Answers aren't waited for: a page
+# that the key puts out of sight never gives them (the next Cdp call skips any that did come).
+function Press-Key($ws, $key, $code, $vk, $mods = 0) {
+    foreach ($type in 'rawKeyDown', 'keyUp') {
+        $script:id++
+        $msg = @{ id = $script:id; method = 'Input.dispatchKeyEvent'; params = @{ type = $type; modifiers = $mods; key = $key; code = $code; windowsVirtualKeyCode = $vk } } | ConvertTo-Json -Depth 5 -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
+        $ws.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, [Threading.CancellationToken]::None).Wait()
+    }
+}
 
 # Starts the app; returns the toolbar's page target and the first tab's.
 #   $extra: more environment variables (removed again when the app is stopped)

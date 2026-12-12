@@ -127,7 +127,9 @@ try {
     # 3. F11 while a page is full screen leaves it
     Say 'test_page_fullscreen_on'
     Check 'full screen again' ((Size $p) -ne $before)
-    Eval $p "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'F11', bubbles: true, cancelable: true})); 'sent'" | Out-Null
+    foreach ($type in 'rawKeyDown', 'keyUp') {   # a real F11: one a page makes up is ignored
+        Cdp $p 'Input.dispatchKeyEvent' @{ type = $type; key = 'F11'; code = 'F11'; windowsVirtualKeyCode = 122 } | Out-Null
+    }
     Start-Sleep -Seconds 1
     Check 'F11 leaves the full-screen page' ((Size $p) -eq $before) ("now " + (Size $p))
     Check 'toolbar back after F11' ((Eval $c 'document.visibilityState') -eq 'visible')

@@ -15,6 +15,7 @@ mod downloads_ui;
 mod favicons;
 mod features;
 mod fullscreen;
+mod guard;
 mod intercept;
 mod limiter;
 mod localfiles;
@@ -64,11 +65,36 @@ const FIND_H: f64 = 38.0; // the find bar (Ctrl+F)
 /// browser keeps for itself (tabs, windows, full screen) are taken before the page sees them; the others only when
 /// the page didn't use the key itself (it didn't call preventDefault), so web apps keep their own Ctrl+F and Ctrl+S.
 /// Keep the names in step with `shortcut` in chrome.html (a test checks that).
+///
+/// A page can send the app the same messages this script does, so only a key the user really pressed is passed on,
+/// with a word the page can't see (guard.rs). The script runs before any other, and takes hold of everything it uses
+/// then, so that the page can't put its own functions in their place.
 const PAGE_SCRIPT: &str = r#"
 (() => {
+  'use strict';
   if (window.top !== window) return;
-  const reserved = (e) => {
-    const c = e.ctrlKey, s = e.shiftKey, k = (e.key || '').toLowerCase();
+  const bridge = (window.chrome && window.chrome.webview)
+    || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc);
+  if (!bridge) return;
+  const post = bridge.postMessage, apply = Reflect.apply, lower = String.prototype.toLowerCase;
+  const listen = window.addEventListener, unlisten = window.removeEventListener;
+  const prevent = Event.prototype.preventDefault, stop = Event.prototype.stopPropagation;
+  const getter = (of, name) => Object.getOwnPropertyDescriptor(of.prototype, name).get;
+  const keyOf = getter(KeyboardEvent, 'key'), ctrlOf = getter(KeyboardEvent, 'ctrlKey');
+  const shiftOf = getter(KeyboardEvent, 'shiftKey'), altOf = getter(KeyboardEvent, 'altKey');
+  const usedOf = getter(Event, 'defaultPrevented');
+  const word = '__KEY_WORD__';
+  // what was pressed; null for a key press a script made up, and for an event that isn't a KeyboardEvent
+  const pressed = (e) => {
+    if (!e.isTrusted) return null;
+    try {
+      const key = apply(keyOf, e, []);
+      return {key, k: apply(lower, key, []), c: apply(ctrlOf, e, []), s: apply(shiftOf, e, []), a: apply(altOf, e, [])};
+    } catch {
+      return null;
+    }
+  };
+  const reserved = ({key, k, c, s}) => {
     if (c && s && k === 't') return 'reopen';
     if (c && s && k === 'o') return 'bookmarks';
     if (c && s && k === 'a') return 'panel';
@@ -81,45 +107,53 @@ const PAGE_SCRIPT: &str = r#"
     if (c && k === 'd') return 'bookmark';
     if (c && k === 'h') return 'history';
     if (c && k === 'j') return 'downloads';
-    if (c && e.key === 'Tab') return s ? 'prev_tab' : 'next_tab';
-    if (c && e.key === 'PageDown') return s ? 'tab_move_right' : 'next_tab';
-    if (c && e.key === 'PageUp') return s ? 'tab_move_left' : 'prev_tab';
-    if (c && !s && /^[1-9]$/.test(e.key)) return 'tab_' + e.key;
-    if (e.key === 'F12') return 'devtools';
-    if (e.key === 'F11') return 'fullscreen';
+    if (c && key === 'Tab') return s ? 'prev_tab' : 'next_tab';
+    if (c && key === 'PageDown') return s ? 'tab_move_right' : 'next_tab';
+    if (c && key === 'PageUp') return s ? 'tab_move_left' : 'prev_tab';
+    if (c && !s && key.length === 1 && key >= '1' && key <= '9') return 'tab_' + key;
+    if (key === 'F12') return 'devtools';
+    if (key === 'F11') return 'fullscreen';
     return '';
   };
-  const optional = (e) => {
-    const c = e.ctrlKey, s = e.shiftKey, a = e.altKey, k = (e.key || '').toLowerCase();
+  const optional = ({key, k, c, s, a}) => {
     if (c && !s && k === 'f') return 'find';
-    if ((c && !s && k === 'g') || (e.key === 'F3' && !s)) return 'find_next';
-    if ((c && s && k === 'g') || (e.key === 'F3' && s)) return 'find_prev';
+    if ((c && !s && k === 'g') || (key === 'F3' && !s)) return 'find_next';
+    if ((c && s && k === 'g') || (key === 'F3' && s)) return 'find_prev';
     if (c && !s && k === 'u') return 'view_source';
     if (c && !s && k === 's') return 'save_page';
     if (c && !s && k === 'o') return 'open_file';
     if (c && s && k === 's') return 'screenshot';
     if (c && s && k === 'b') return 'bookmarks_bar';
     if (c && s && k === 'e') return 'split_view';
-    if (c && s && e.key === 'Delete') return 'clear_data';
-    if (c && !s && e.key === ',') return 'settings';
+    if (c && s && key === 'Delete') return 'clear_data';
+    if (c && !s && key === ',') return 'settings';
     if (a && s && !c && k === 'r') return 'reading_add';
-    if (a && !c && e.key === 'Home') return 'home';
-    if (e.key === 'F9') return 'reader';
+    if (a && !c && key === 'Home') return 'home';
+    if (key === 'F9') return 'reader';
     return '';
   };
-  const send = (k, e) => {
-    if (k && window.ipc) { e.preventDefault(); e.stopPropagation(); window.ipc.postMessage(JSON.stringify({cmd: 'key', key: k})); }
+  const send = (name, e) => {
+    if (!name) return;
+    apply(prevent, e, []);
+    apply(stop, e, []);
+    // (put together by hand: JSON.stringify would call a toJSON the page may have given every object)
+    apply(post, bridge, ['{"cmd":"key","key":"' + name + '","word":"' + word + '"}']);
   };
   // The optional shortcuts wait for the page's own handlers. Listeners on the same target run in the order they were
   // added, so this one is added again at every key press (the capture phase comes first): it is then the last of the
   // page's handlers on `window` and sees a preventDefault from any of them.
-  const late = (e) => { if (!e.defaultPrevented) send(optional(e), e); };
-  window.addEventListener('keydown', (e) => {
-    window.removeEventListener('keydown', late);
-    window.addEventListener('keydown', late);
-    send(reserved(e), e);
-  }, true);
-  window.addEventListener('keydown', late);
+  const late = (e) => {
+    const p = pressed(e);
+    if (p && !apply(usedOf, e, [])) send(optional(p), e);
+  };
+  apply(listen, window, ['keydown', (e) => {
+    const p = pressed(e);
+    if (!p) return;
+    apply(unlisten, window, ['keydown', late]);
+    apply(listen, window, ['keydown', late]);
+    send(reserved(p), e);
+  }, true]);
+  apply(listen, window, ['keydown', late]);
 })();
 "#;
 
@@ -232,6 +266,8 @@ pub struct DownloadItem {
 pub struct App {
     window: Window,
     chrome: WebView,
+    /// The loads of chrome.html the toolbar still has to take (guard.rs).
+    chrome_page: guard::OwnPage,
     tabs: Vec<Tab>,
     /// Closed tabs kept alive, out of sight, until their downloads finish.
     parked: Vec<Tab>,
@@ -416,7 +452,9 @@ impl App {
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
         let bounds = self.page_rect();
-        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context);
+        // the shortcut script goes in first: it takes hold of the engine's own functions before any script changes them
+        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context)
+            .with_initialization_script(guard::page_script(PAGE_SCRIPT));
         for js in extra_scripts {
             builder = builder.with_initialization_script(js);
         }
@@ -427,7 +465,6 @@ impl App {
             .with_incognito(private::is_private()) // a private window's pages leave nothing behind
             .with_devtools(true)
             .with_hotkeys_zoom(true)
-            .with_initialization_script(PAGE_SCRIPT)
             .with_initialization_script_for_main_only(rest::TYPED_SCRIPT, false)
             .with_custom_protocol("pelagic".into(), move |_id, req: Request<Vec<u8>>| {
                 pages_glue::serve(&store, &downloads, &req)
@@ -672,7 +709,7 @@ impl App {
         if self.panel_open && self.panel.is_none() {
             let p = self.proxy.clone();
             let bounds = panel_rect(&self.window, self.bar_visible());
-            let view = WebViewBuilder::new_with_web_context(&mut self.context)
+            let view = guard::OwnPage::first_load().lock(WebViewBuilder::new_with_web_context(&mut self.context))
                 .with_html(include_str!("panel.html"))
                 .with_bounds(bounds)
                 .with_ipc_handler(move |req: Request<String>| {
@@ -1127,9 +1164,10 @@ impl App {
     fn on_tab_ipc(&mut self, tab: u32, origin: &str, msg: &Value) {
         let cmd = msg["cmd"].as_str().unwrap_or("");
         if cmd == "key" {
-            // any page may ask for a browser shortcut (it's what the user pressed there)
-            let k = msg["key"].as_str().unwrap_or("").to_string();
-            self.run_key(&k);
+            // a shortcut the user pressed in the page; one the page asks for itself lacks the script's word (guard.rs)
+            if let Some(k) = guard::page_key(msg) {
+                self.run_key(k);
+            }
             return;
         }
         if tab == downloads_ui::OVERLAY_TAB && cmd == "overlay_close" {
@@ -1419,6 +1457,10 @@ impl App {
             }
             Ev::BlockedAction { tab, action } => {
                 let Some(i) = self.index_of(tab) else { return };
+                // only the blocked page's own links count: any page can send its tab to an address that looks like one
+                if !display_url(&self.tabs[i].url).starts_with("pelagic://blocked") {
+                    return;
+                }
                 let target = self.tabs[i].blocked_target.clone();
                 if action == "blocked-unblock" {
                     if let Some((url, domain)) = target {
@@ -1530,7 +1572,8 @@ fn main() -> wry::Result<()> {
     let mut context = WebContext::new(Some(root.join("webview")));
     let bar = store.get_bool("bookmarks_bar", true);
     let pc = proxy.clone();
-    let chrome = WebViewBuilder::new_with_web_context(&mut context)
+    let chrome_page = guard::OwnPage::first_load();
+    let chrome = chrome_page.lock(WebViewBuilder::new_with_web_context(&mut context))
         .with_html(include_str!("chrome.html"))
         .with_bounds(chrome_rect(&window, bar))
         .with_ipc_handler(move |req: Request<String>| {
@@ -1541,6 +1584,7 @@ fn main() -> wry::Result<()> {
     let mut app = App {
         window,
         chrome,
+        chrome_page,
         tabs: vec![],
         parked: vec![],
         active: 0,

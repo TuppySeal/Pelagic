@@ -170,6 +170,7 @@ impl App {
             }
             (Kind::Page, None) => {
                 problems::note(&f.log_text("", true));
+                self.chrome_page.loading_again();
                 let _ = self.chrome.load_html(include_str!("chrome.html")); // it says "ready" and gets everything again
             }
             (Kind::PageHung, Some(id)) => self.page_hung(id, &f, &site),

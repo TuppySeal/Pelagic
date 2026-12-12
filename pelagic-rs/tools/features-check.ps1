@@ -62,8 +62,8 @@ try {
     Check 'the page gets its height back' ([int](Eval $page 'innerHeight') -eq $h0) ("now " + (Eval $page 'innerHeight'))
     Check 'the highlights are gone' ((Eval $page 'CSS.highlights.size') -eq 0)
     Check 'the last match stays selected' ((Eval $page 'String(getSelection())') -eq 'last Manta')
-    # the keyboard from the page itself (a key press has the page's body as its target, and goes up to the window)
-    Eval $page "document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true, bubbles: true, cancelable: true})); 'sent'" | Out-Null
+    # the keyboard from the page itself (a real key press: one a page makes up is ignored)
+    Press-Key $page 'f' 'KeyF' 70 2
     Start-Sleep -Milliseconds 700
     Check 'Ctrl+F in the page opens the bar' ((Eval $c "getComputedStyle(document.getElementById('find')).display") -eq 'flex')
     Check 'the selected text is searched for' ((Eval $c "document.getElementById('findq').value") -eq 'last Manta')
@@ -71,7 +71,7 @@ try {
     Start-Sleep -Milliseconds 500
     # a page that uses Ctrl+F itself keeps it
     Eval $page "window.addEventListener('keydown', function (e) { if (e.ctrlKey && e.key === 'f') e.preventDefault(); }); 'ok'" | Out-Null
-    Eval $page "document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true, bubbles: true, cancelable: true})); 'sent'" | Out-Null
+    Press-Key $page 'f' 'KeyF' 70 2
     Start-Sleep -Milliseconds 600
     Check "a page's own Ctrl+F is left to it" ((Eval $c "getComputedStyle(document.getElementById('find')).display") -eq 'none')
 

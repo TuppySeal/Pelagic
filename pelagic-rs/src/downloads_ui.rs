@@ -5,7 +5,7 @@
 //! - "window": a small separate Downloads window (like the Python Pelagic's downloads window).
 //! The toolbar's downloads button and Ctrl+J follow the same setting.
 
-use crate::{App, DownloadItem, Ev, chrome_rect_with, pages_glue};
+use crate::{App, DownloadItem, Ev, chrome_rect_with, guard, pages_glue};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event_loop::EventLoopWindowTarget;
 use tao::window::{Window, WindowBuilder, WindowId};
@@ -81,7 +81,7 @@ impl App {
         let downloads = self.downloads.clone();
         let p = self.proxy.clone();
         let bounds = self.overlay_rect();
-        let view = WebViewBuilder::new_with_web_context(&mut self.context)
+        let view = guard::internal_only(WebViewBuilder::new_with_web_context(&mut self.context))
             .with_url(format!("{}downloads-mini", crate::store::INTERNAL_PREFIX))
             .with_bounds(bounds)
             .with_custom_protocol("pelagic".into(), move |_id, req: Request<Vec<u8>>| pages_glue::serve(&store, &downloads, &req))
@@ -172,7 +172,7 @@ impl App {
         let store = self.store.clone();
         let downloads = self.downloads.clone();
         let p = self.proxy.clone();
-        let view = WebViewBuilder::new_with_web_context(&mut self.context)
+        let view = guard::internal_only(WebViewBuilder::new_with_web_context(&mut self.context))
             .with_url(format!("{}downloads", crate::store::INTERNAL_PREFIX))
             .with_custom_protocol("pelagic".into(), move |_id, req: Request<Vec<u8>>| pages_glue::serve(&store, &downloads, &req))
             .with_ipc_handler(move |req: Request<String>| {

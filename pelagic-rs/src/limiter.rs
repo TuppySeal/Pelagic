@@ -7,7 +7,7 @@
 
 use crate::rest::Asked;
 use crate::store::{Store, display_url};
-use crate::{App, Ev, devtools, resources};
+use crate::{App, Ev, devtools, guard, resources};
 use extensions::sleeper;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -301,7 +301,7 @@ impl App {
         self.panel_open = false;
         let p = self.proxy.clone();
         let bounds = crate::panel_rect(&self.window, self.bar_visible());
-        let view = WebViewBuilder::new_with_web_context(&mut self.context)
+        let view = guard::OwnPage::first_load().lock(WebViewBuilder::new_with_web_context(&mut self.context))
             .with_html(include_str!("limiter.html"))
             .with_bounds(bounds)
             .with_ipc_handler(move |req: Request<String>| {

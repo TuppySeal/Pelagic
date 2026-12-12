@@ -106,6 +106,11 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
   Windows.
 
 ### Security and privacy
+- A web page can no longer give the browser commands. Any site, even in a background tab, could close the window, open
+  and close tabs, add bookmarks, bring up the save and print dialogs or start *Summarize* on your AI key, by sending
+  the message Pelagic's shortcut script sends or by making up a key press. Only keys you really press count now. The
+  blocked-site page's *Unblock* works only from that page, and no other page can be loaded into the toolbar, the AI
+  panel, the limiter or the downloads views (by dropping a link on one, say).
 - A site's permission question is answered for that request and that site (scheme, host and port), even with several
   waiting, after switching tabs or navigating; a question from an embedded frame says which page it is in. *Not now*
   isn't remembered. Answers the engine had saved by itself in the earlier preview are cleared once.
