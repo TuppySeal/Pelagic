@@ -153,6 +153,41 @@ fn darkmode_injection() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn darkmode_drawn_by_the_engine() {
+    let root = temp_dir("darknative");
+    let mut exts = Extensions::open(&root);
+    darkmode::ensure_builtin(&mut exts, false).unwrap();
+    exts.install("// ==UserScript==\n// @name Other\n// @match *://*/*\n// ==/UserScript==\nwindow.other = 1;", "", "userscript",
+                 None, None).unwrap();
+    let off = vec!["127.0.0.1".to_string()];
+    let sources = |exts: &Extensions| -> Vec<String> {
+        exts.scripts_for("https://site.org/", true, &off).into_iter().map(|s| s.source).collect()
+    };
+    // the script's own inversion, until the engine does it
+    assert!(!exts.native_dark);
+    assert!(sources(&exts)[0].contains("invert(0.9)"));
+    exts.native_dark = true;
+    let s = sources(&exts);
+    assert_eq!(s.len(), 2);
+    assert!(!s[0].contains("invert(") && s[0].contains("mix-blend-mode: normal") && s[0].contains("__pelagicDarkSync"));
+    assert!(s[0].contains(r#"var __pdList = ["127.0.0.1"];"#), "the site switch still comes with it");
+    assert!(s[0].starts_with("// ==UserScript==") && s[0].contains("@run-at      document-start"));
+    assert!(s[1].contains("window.other = 1;"), "other scripts are as they were");
+    assert!(exts.init_script(&off).contains("__pelagicDarkSync") && !exts.init_script(&off).contains("invert(0.9)"));
+    // which pages the engine darkens: websites the extension is on for, never Pelagic's own pages
+    assert!(darkmode::engine_applies(&exts, &off, "https://site.org/a"));
+    assert!(!darkmode::engine_applies(&exts, &off, "http://127.0.0.1:8000/light"));
+    assert!(!darkmode::engine_applies(&exts, &off, "http://pelagic.localhost/newtab"));
+    assert!(!darkmode::engine_applies(&exts, &off, "file:///C:/notes.md"));
+    let id = darkmode::builtin(&exts).unwrap().id.clone();
+    exts.set_enabled(&id, false).unwrap();
+    assert!(!darkmode::engine_applies(&exts, &off, "https://site.org/a"));
+    assert_eq!(darkmode::blend_js(true).matches("f(true)").count(), 1);
+    assert!(darkmode::blend_js(false).ends_with("f(false); })();"));
+    let _ = fs::remove_dir_all(root);
+}
+
 // ---------------------------------------------------------------- memory
 
 fn mem_path(tag: &str) -> (PathBuf, PathBuf) {

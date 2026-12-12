@@ -62,6 +62,32 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
 - The installer doesn't offer to start Pelagic when the WebView2 Runtime is missing.
 
 ### Fixed
+- **Dark mode for websites** is now drawn by the web engine itself, as in the Python Pelagic, instead of by a filter
+  that inverted the page's colours. On Amazon and similar shops the filter washed colours out, showed some pictures
+  (video posters) as negatives and made each picture a layer of its own, so long pages drew slowly and could use up
+  the graphics memory of a smaller computer. Pictures now look as they are; switching dark mode, for one site or for
+  all of them, takes effect at once without a reload; Pelagic's own pages are left alone. Frames from other sites
+  inside a page (robot checks, sign-in boxes, players, ads) are darkened with it, where they used to stay white.
+  (The filter is still used with a WebView2 older than version 100, or when `PELAGIC_DARKMODE_SCRIPT=1` is set.)
+- **When part of the web engine stops**, Pelagic recovers instead of leaving a blank page or a window that does
+  nothing:
+  - a page whose process crashed or ran out of memory loads again by itself. If it crashes again within a minute, a
+    bar offers *Reload* instead. A tab in the background is put to sleep and loads when it's opened;
+  - a page that stops responding gets a bar with **Reload** (which ends the stuck page) or **Wait**. The bar mentions
+    the processor limit if it's on and goes away when the page responds again. It belongs to its tab: it's hidden
+    when you switch away, and it comes back if the page is still stuck when you return, or 30 seconds after *Wait*;
+  - a crashed toolbar is drawn again;
+  - if the engine itself stops, Pelagic saves the tabs and starts again with them. If the engine stops again right
+    after, Pelagic says so and closes.
+- **No page loaded any more** once the web engine's network process had ended (it can crash, or be stopped by
+  security software), until Pelagic was restarted, and meanwhile the engine kept trying to start it again hundreds of
+  times a second. Pelagic had put the engine in its processor-limit job only after the network process was running,
+  and the engine can't start that process again inside the job. Pelagic now joins the job itself before the engine
+  starts: a new network process is up within seconds and open pages carry on. The processor limit still covers the
+  whole engine; what Pelagic opens itself (Explorer, a private window, another profile) isn't held by it.
+- Crashes, hangs and Pelagic's own errors are written to `problems.log` in the profile folder, with the Pelagic and
+  WebView2 versions and the site's name (not the full address). This helps find out what went wrong on another
+  computer. A process that every tab shares (the graphics or network process) is written down once, not once per tab.
 - Browser shortcuts typed on a web page (Ctrl+F, Ctrl+S, Ctrl+U and the like) now give way to the page's own
   handling: a page that uses the key for itself keeps it, as in other browsers.
 - A video's full screen (YouTube and others) only filled the page area, with the toolbar, bookmarks bar and side panel

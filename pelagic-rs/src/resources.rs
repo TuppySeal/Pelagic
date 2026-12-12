@@ -39,7 +39,9 @@ mod windows_engine {
         SetInformationJobObject,
     };
     use windows::Win32::System::SystemInformation::{GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    use windows::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, GetCurrentProcess, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_TERMINATE,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetForegroundWindow};
     use windows::core::{BOOL, Interface, PCWSTR};
@@ -161,42 +163,39 @@ mod windows_engine {
         list().unwrap_or_default()
     }
 
-    /// The web engine's main process: the one that starts all its others.
-    pub fn browser_process(view: &WebView) -> Option<u32> {
-        let mut pid = 0;
-        unsafe { view.webview().BrowserProcessId(&mut pid) }.ok().map(|()| pid)
+    /// Ends one of the web engine's processes (a stuck page's, found with [`page_processes`]). True if it was ended.
+    pub fn end_process(pid: u32) -> bool {
+        use windows::Win32::System::Threading::TerminateProcess;
+        let Some(p) = Process::open(pid, PROCESS_TERMINATE) else { return false };
+        unsafe { TerminateProcess(p.0, 1) }.is_ok()
     }
 
-    /// A cap on the processor time of the web engine: a Windows job holding its main process, which the processes
-    /// it starts later (one or more per site) join by themselves.
+    /// A cap on the processor time of the web engine: a Windows job that Pelagic's own process joins before the
+    /// engine starts, so the engine and every process it starts (one or more per site) are born in it. (Taking in the
+    /// engine's main process once it was running came too late for its network process, started outside the job: if
+    /// that one ended, the engine couldn't start it again inside the job, and no page loaded any more.) What Pelagic
+    /// starts itself leaves the job: [`spawn_uncapped`].
     pub struct CpuCap {
         job: HANDLE,
-        member: u32,
         percent: Option<u32>,
     }
 
     impl CpuCap {
+        /// Before the web engine starts. None if Windows won't put Pelagic in a job of its own.
         pub fn new() -> Option<CpuCap> {
             let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }.ok()?;
-            // the job is there for the processor cap alone: whatever the engine asks to start outside it, may
+            // the job is there for the processor cap alone: whatever is started in it may be started outside it
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             let _ = unsafe {
                 SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(),
                                         size_of_val(&info) as u32)
             };
-            Some(CpuCap { job, member: 0, percent: None })
-        }
-
-        /// Takes in the web engine's main process (again, if the engine restarted).
-        pub fn attach(&mut self, pid: u32) -> Result<(), String> {
-            if pid == self.member {
-                return Ok(());
+            if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) }.is_err() {
+                let _ = unsafe { CloseHandle(job) };
+                return None;
             }
-            let p = Process::open(pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE).ok_or("the web engine's process is gone")?;
-            unsafe { AssignProcessToJobObject(self.job, p.0) }.map_err(|e| e.message())?;
-            self.member = pid;
-            Ok(())
+            Some(CpuCap { job, percent: None })
         }
 
         /// `percent` of the whole processor, or None for no cap.
@@ -226,6 +225,15 @@ mod windows_engine {
             let _ = self.set(None);
             let _ = unsafe { CloseHandle(self.job) };
         }
+    }
+
+    /// Starts a program outside the processor cap's job, so that what Pelagic starts (Explorer, another Pelagic) isn't
+    /// capped along with its web engine; inside it if Windows won't allow that (Pelagic itself was started in a job
+    /// that keeps what is started in it). `flags`: its other creation flags.
+    pub fn spawn_uncapped(cmd: &mut std::process::Command, flags: u32) -> std::io::Result<std::process::Child> {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB.0);
+        cmd.spawn().or_else(|_| cmd.creation_flags(flags).spawn())
     }
 
     pub fn is_playing_audio(view: &WebView) -> bool {
@@ -384,14 +392,14 @@ mod other_engine {
     pub fn away() -> std::time::Duration { std::time::Duration::ZERO }
     pub fn total_memory() -> u64 { 0 }
     pub fn web_processes(_view: &WebView) -> Vec<u32> { Vec::new() }
-    pub fn browser_process(_view: &WebView) -> Option<u32> { None }
+    pub fn end_process(_pid: u32) -> bool { false }
 
     pub struct CpuCap;
     impl CpuCap {
         pub fn new() -> Option<CpuCap> { None }
-        pub fn attach(&mut self, _pid: u32) -> Result<(), String> { Ok(()) }
         pub fn set(&mut self, _percent: Option<u32>) -> Result<(), String> { Ok(()) }
     }
+    pub fn spawn_uncapped(cmd: &mut std::process::Command, _flags: u32) -> std::io::Result<std::process::Child> { cmd.spawn() }
 
     pub fn is_playing_audio(_view: &WebView) -> bool { false }
     pub fn set_muted(_view: &WebView, _muted: bool) {}

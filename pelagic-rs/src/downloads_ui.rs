@@ -167,7 +167,7 @@ impl App {
         }
         let Ok(window) = wb.build(target) else { return };
         if crate::test_offscreen() {
-            crate::show_off_screen(&window);
+            crate::show_off_screen(&window, false);
         }
         let store = self.store.clone();
         let downloads = self.downloads.clone();

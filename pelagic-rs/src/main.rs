@@ -7,6 +7,7 @@
 
 mod agent_run;
 mod apikeys;
+mod crashes;
 mod devtools;
 mod dialogs;
 mod downloads;
@@ -25,6 +26,7 @@ mod pages_glue;
 mod pagetools;
 mod panel;
 mod private;
+mod problems;
 mod resources;
 mod rest;
 mod session;
@@ -404,6 +406,13 @@ impl App {
             ui: self.ui(),
         };
         let ui_oauth = self.ui();
+        let ui_dark = self.ui();
+        // (the engine is told before the new page is drawn whether to draw it dark: features/darkpages.rs)
+        let going = move |url: &str| {
+            let url = url.to_string();
+            ui_dark.run(move |app| features::darkpages::navigating(app, id, &url));
+            true
+        };
         let nav_checks = self.features_nav_checks();
         let p8 = p.clone();
         let bounds = self.page_rect();
@@ -438,7 +447,7 @@ impl App {
                         let _ = p6.send_event(Ev::BlockedAction { tab: id, action });
                         return false;
                     }
-                    return true;
+                    return going(&url);
                 }
                 if let Some(domain) = filters.blocked_domain(&intercept::host_of(&url)) {
                     let _ = p6.send_event(Ev::ShowBlocked { tab: id, url, domain });
@@ -450,7 +459,7 @@ impl App {
                         return false;
                     }
                 }
-                true
+                going(&url)
             })
             .with_document_title_changed_handler(move |title| {
                 let _ = p2.send_event(Ev::Title { tab: id, title });
@@ -499,6 +508,10 @@ impl App {
         if let Err(e) = split::watch_focus(&view, id, self.ui()) {
             eprintln!("clicking the other half of a split view won't switch to its tab: {e}");
         }
+        if let Err(e) = crashes::watch(&view, Some(id), self.ui()) {
+            eprintln!("a crash of this tab's page won't be noticed: {e}");
+        }
+        features::darkpages::view_made(self, id, &view, url);
         self.slow_new_view(&view);
         Some(view)
     }
@@ -556,6 +569,7 @@ impl App {
             let _ = v.focus();
         }
         self.render();
+        self.crash_bar_follow(); // so does the bar about a crashed or stuck page
         features::platform::perms::refresh(self); // a permission question belongs to the tab that asked
     }
 
@@ -1076,6 +1090,10 @@ impl App {
                     self.saved_choice(&c);
                     return;
                 }
+                if id == crashes::CRASH_BAR || id == crashes::HUNG_BAR {
+                    self.crash_bar(&id, &c);
+                    return;
+                }
                 self.features_infobar(&id, &c);
             }
             "adblock_toggle" => {
@@ -1357,6 +1375,7 @@ impl App {
                         t.blocked = 0;
                         t.rest.typed = false; // a new page: nothing typed into it yet
                         self.more.page_changed(tab); // and not translated
+                        self.crash_page_started(tab); // nor stuck
                     } else if !std::mem::take(&mut t.rest.quiet_load) && !private::is_private() {
                         // (loading again after sleep is not a new visit; and a private window keeps no history)
                         let title = t.title.clone();
@@ -1442,9 +1461,14 @@ impl App {
 }
 
 fn main() -> wry::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // started again by a Pelagic whose web engine stopped (crashes.rs): that one closes first, then this one takes over
+    if let Some(pid) = crashes::after_pid(&args) {
+        crashes::wait_for_exit(pid, std::time::Duration::from_secs(20));
+    }
+    let engine_restarted = args.iter().any(|a| a == crashes::RESTARTED_ARG);
     // files and addresses to open ("Open with" passes them here)
-    let targets: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-'))
-        .map(|a| openas::launch_target(&a)).collect();
+    let targets: Vec<String> = args.iter().filter(|a| !a.starts_with('-')).map(|a| openas::launch_target(a)).collect();
     if !targets.is_empty() && openas::forward(&store::data_dir(), &targets) {
         return Ok(()); // Pelagic is already running: it has them now
     }
@@ -1452,6 +1476,7 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
     let store = Store::open(store::data_dir());
     let root = store.root.clone();
+    problems::start(&root); // (from here on, crashes are written down)
     let private = private::is_private();
     if private {
         private::mark_in_use(&root);
@@ -1469,7 +1494,7 @@ fn main() -> wry::Result<()> {
         let _ = ready.send_event(Ev::ListsReady);
     });
     // PELAGIC_TEST_OFFSCREEN=1 (automated tests): the window renders far off screen, out of the taskbar and without
-    // taking focus, so test runs never pop up on the user's desktop
+    // taking focus, so test runs never pop up on the user's desktop (or only on the monitor PELAGIC_TEST_SCREEN names)
     let offscreen = test_offscreen();
     let mut wb = WindowBuilder::new()
         .with_title(APP_NAME)
@@ -1498,8 +1523,10 @@ fn main() -> wry::Result<()> {
     }
     let window = wb.build(&event_loop).expect("window");
     if offscreen {
-        show_off_screen(&window);
+        show_off_screen(&window, true);
     }
+    // the processor cap's job, before the web engine starts: the engine and everything it starts are born in it
+    let cpu_cap = resources::CpuCap::new();
     let mut context = WebContext::new(Some(root.join("webview")));
     let bar = store.get_bool("bookmarks_bar", true);
     let pc = proxy.clone();
@@ -1558,8 +1585,12 @@ fn main() -> wry::Result<()> {
         more: Default::default(),
     };
     app.refresh_domains();
+    if let Err(e) = crashes::watch(&app.chrome, None, app.ui()) {
+        eprintln!("a crash of the toolbar or of the web engine won't be noticed: {e}");
+    }
+    app.more.engine_restarted = engine_restarted.then(std::time::Instant::now);
     load_api_keys(&app.api_keys, &root);
-    app.limiter_start(); // before any page: the processor cap must be in place when their processes start
+    app.limiter_start(cpu_cap);
     let only_one = openas::listen(&root, app.ui());
     // The tabs of last time come back (not in a private window, nor in a second Pelagic on the same profile: the
     // first one keeps them). Files and addresses the app was started with open after them.
@@ -1574,6 +1605,7 @@ fn main() -> wry::Result<()> {
             app.open(&t, true);
         }
     }
+    app.engine_restart_notice(); // (before the crash notice, which it stands in for)
     app.session_crash_notice(restored);
     #[cfg(windows)]
     openas::windows_apps::rename_old_entries();
@@ -1619,7 +1651,8 @@ fn main() -> wry::Result<()> {
                 if app.want_downloads_window {
                     app.open_downloads_window(_target);
                 }
-                if std::mem::take(&mut app.want_quit) && app.saved_for_exit() {
+                // (quit_now: the web engine is gone, and with it any way to ask about unsaved changes)
+                if std::mem::take(&mut app.more.quit_now) || (std::mem::take(&mut app.want_quit) && app.saved_for_exit()) {
                     app.limiter_exit();
                     app.features_exit();
                     app.session_exit();
@@ -1661,9 +1694,14 @@ fn watch_pane_key(view: &WebView, ui: Ui) -> Result<(), String> {
     unsafe { view.controller().add_AcceleratorKeyPressed(&handler, &mut token) }.map_err(|e| e.to_string())
 }
 
-/// Test runs: a window is built hidden and out of the taskbar, for `show_off_screen` to place.
+/// Test runs: a window is built hidden and out of the taskbar, for `show_off_screen` to place. With a test screen
+/// (`test_screen`) it is built on that monitor already: moved there from another monitor afterwards, it would be
+/// rescaled for that monitor's scale by the window library, later and to a size of its own.
 pub(crate) fn hidden_for_tests(wb: WindowBuilder) -> WindowBuilder {
-    let wb = wb.with_visible(false).with_focused(false);
+    let mut wb = wb.with_visible(false).with_focused(false);
+    if let Some((x, y, ..)) = test_screen() {
+        wb = wb.with_position(PhysicalPosition::new(x, y));
+    }
     #[cfg(windows)]
     let wb = {
         use tao::platform::windows::WindowBuilderExtWindows;
@@ -1677,22 +1715,44 @@ pub(crate) fn hidden_for_tests(wb: WindowBuilder) -> WindowBuilder {
 /// as well, so that it can't take the keyboard: web views ask for focus whenever they're made, and Windows refuses it
 /// inside a disabled window. Test input arrives over DevTools, which doesn't need it. Nothing may call `set_visible`
 /// or full screen on such a window afterwards: the window library still thinks it is hidden.
-pub(crate) fn show_off_screen(window: &tao::window::Window) {
+/// With a test screen the window is shown there instead, for a person to watch the test run: `whole` (the browser
+/// window) fills it, another window (Downloads) keeps its size near its corner. Still disabled and never activated.
+pub(crate) fn show_off_screen(window: &tao::window::Window, whole: bool) {
     #[cfg(windows)]
     {
         use tao::platform::windows::WindowExtWindows;
-        use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos};
+        use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos};
         window.set_enable(false);
         let hwnd = windows::Win32::Foundation::HWND(window.hwnd() as *mut core::ffi::c_void);
+        let show = SWP_NOACTIVATE | SWP_SHOWWINDOW;
         // SAFETY: the handle belongs to `window`, which is alive for the whole call
         unsafe {
-            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = match test_screen() {
+                Some((x, y, w, h)) if whole => SetWindowPos(hwnd, Some(HWND_TOP), x, y, w, h, show),
+                Some((x, y, ..)) => SetWindowPos(hwnd, Some(HWND_TOP), x + 60, y + 60, 0, 0, SWP_NOSIZE | show),
+                None => SetWindowPos(hwnd, Some(HWND_BOTTOM), -32000, -32000, 0, 0, SWP_NOSIZE | show),
+            };
         }
     }
     #[cfg(not(windows))]
     {
+        let _ = whole;
         window.set_outer_position(LogicalPosition::new(-32000.0, -32000.0));
         window.set_visible(true);
+    }
+}
+
+/// PELAGIC_TEST_SCREEN="x,y,width,height" (screen pixels, read only in test runs): where test windows are shown, for
+/// a person to watch, instead of off screen.
+fn test_screen() -> Option<(i32, i32, i32, i32)> {
+    parse_test_screen(&std::env::var("PELAGIC_TEST_SCREEN").ok()?)
+}
+
+fn parse_test_screen(text: &str) -> Option<(i32, i32, i32, i32)> {
+    let n: Vec<i32> = text.split(',').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
+    match n[..] {
+        [x, y, w, h] if w > 0 && h > 0 => Some((x, y, w, h)),
+        _ => None,
     }
 }
 
@@ -1762,5 +1822,18 @@ impl Ui {
             std::thread::sleep(std::time::Duration::from_millis(ms));
             ui.run(f);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_test_screen_is_four_numbers() {
+        use super::parse_test_screen as p;
+        assert_eq!(p("235,1440,1920,1080"), Some((235, 1440, 1920, 1080)));
+        assert_eq!(p(" -1920, 0, 1920 ,1080 "), Some((-1920, 0, 1920, 1080)));
+        for bad in ["", "1", "1,2,3", "1,2,3,4,5", "a,b,c,d", "0,0,0,100", "0,0,100,-5"] {
+            assert_eq!(p(bad), None, "{bad:?}");
+        }
     }
 }

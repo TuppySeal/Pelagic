@@ -91,7 +91,8 @@ Settings → Proxy and VPN covers both the web pages and these requests (`src/ne
   PDF, reader, picture-in-picture), `src/features/reading.rs` and `src/features/privacy.rs` (Delete browsing data,
   token usage and `usage.log`): what came over from the Python Pelagic.
 - `src/features/`: one file per feature (see `features/mod.rs`); `tools/HELPER_RULES.md` describes how to work on them
-  in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`).
+  in parallel and how to test off screen (`PELAGIC_TEST_OFFSCREEN=1`), or on one monitor to watch
+  (`PELAGIC_TEST_SCREEN=x,y,width,height`).
 - `crates/netfilter`: ad-block filter engine and domain blocklists.
 - `crates/ai`: AI providers, usage and cost, always-on instruction sets. `crates/agent`: the browsing agent.
 - `crates/pages`: HTML for the start page, history, bookmarks, downloads, warnings and reader view.

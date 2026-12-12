@@ -91,6 +91,7 @@ fn ensure_loaded(app: &mut App) {
     let root = store.root.clone();
     import_python_extensions(&root, &mut store);
     let mut exts = Extensions::open(&root);
+    exts.native_dark = super::darkpages::native(); // (the engine darkens pages: darkpages.rs)
     let added = store.get_bool(darkmode::ADDED, false);
     if let Err(e) = darkmode::ensure_builtin(&mut exts, added) {
         eprintln!("could not add dark mode: {e}");
@@ -102,7 +103,7 @@ fn ensure_loaded(app: &mut App) {
     app.features.userscripts.exts = Some(exts);
 }
 
-fn off_list(app: &App) -> Vec<String> {
+pub(crate) fn off_list(app: &App) -> Vec<String> {
     darkmode::off_sites(&app.store.lock().unwrap().get(darkmode::OFF_SITES))
 }
 
@@ -181,9 +182,24 @@ fn runs_on(codes: Vec<String>) -> impl Fn(&str) -> bool {
     move |url: &str| matchers.iter().any(|m| m.matches(url))
 }
 
-fn exts(app: &mut App) -> &mut Extensions {
+pub(crate) fn exts(app: &mut App) -> &mut Extensions {
     ensure_loaded(app);
     app.features.userscripts.exts.as_mut().unwrap()
+}
+
+/// After the built-in dark mode was switched on or off, or removed: with the engine drawing it, open pages change
+/// at once and nothing reloads. (With the userscript, the pages it runs on reload.)
+fn dark_switched(app: &mut App, code: String) {
+    if super::darkpages::native() {
+        changed(app, &|_| false);
+        super::darkpages::refresh(app);
+    } else {
+        changed(app, &runs_on(vec![code]));
+    }
+}
+
+fn is_builtin_dark(app: &mut App, id: &str) -> bool {
+    exts(app).get(id).is_some_and(|e| e.source == darkmode::SOURCE)
 }
 
 // ------------------------------------------------------------------ hooks
@@ -352,6 +368,7 @@ fn set_dark_site(app: &mut App, host: &str, off: bool) {
         let _ = v.evaluate_script(&js);
     }
     changed(app, &|_| false);
+    super::darkpages::refresh(app);
 }
 
 pub fn page_message(app: &mut App, _tab: u32, origin: &str, msg: &Value) -> bool {
@@ -496,15 +513,25 @@ pub fn internal_command(app: &mut App, msg: &Value) -> Option<Effect> {
         "ext_toggle" => {
             let id = s("id");
             let code = exts_code(app, &id);
+            let dark = is_builtin_dark(app, &id);
             if exts(app).set_enabled(&id, msg["on"].as_bool().unwrap_or(true)).is_ok() {
-                changed(app, &runs_on(vec![code]));
+                if dark {
+                    dark_switched(app, code);
+                } else {
+                    changed(app, &runs_on(vec![code]));
+                }
             }
         }
         "ext_remove" => {
             let id = s("id");
             let code = exts_code(app, &id);
+            let dark = is_builtin_dark(app, &id);
             if exts(app).remove(&id).is_ok() {
-                changed(app, &runs_on(vec![code]));
+                if dark {
+                    dark_switched(app, code);
+                } else {
+                    changed(app, &runs_on(vec![code]));
+                }
             }
         }
         "ext_save" => {

@@ -148,10 +148,9 @@ impl App {
         self.panel_open || self.limiter.view.is_some()
     }
 
-    /// Once at start, before any page loads: the processor cap has to hold the engine before it starts the processes
-    /// that run pages. Then applies the saved limits.
-    pub(crate) fn limiter_start(&mut self) {
-        self.limiter.cap = resources::CpuCap::new();
+    /// Once at start, with the processor cap made before the web engine started (main.rs): applies the saved limits.
+    pub(crate) fn limiter_start(&mut self, cap: Option<resources::CpuCap>) {
+        self.limiter.cap = cap;
         self.apply_cpu_limit();
     }
 
@@ -165,10 +164,9 @@ impl App {
 
     fn apply_cpu_limit(&mut self) {
         let limits = self.limits();
-        let pid = resources::browser_process(&self.chrome);
-        let result = match (&mut self.limiter.cap, pid) {
-            (Some(cap), Some(pid)) => cap.attach(pid).and_then(|()| cap.set(limits.cpu_on.then_some(limits.cpu_percent))),
-            _ => Err("not available on this system".to_string()),
+        let result = match &mut self.limiter.cap {
+            Some(cap) => cap.set(limits.cpu_on.then_some(limits.cpu_percent)),
+            None => Err("not available on this system".to_string()),
         };
         let error = result.err();
         if error.is_some() && error != self.limiter.cap_error {

@@ -18,6 +18,7 @@
 //! never declare a global named `ipc` (wry's window.ipc is not configurable).
 
 pub mod automations;
+pub mod darkpages;
 pub mod passwords;
 pub mod platform;
 pub mod privacy;
@@ -40,6 +41,7 @@ pub struct Features {
     pub userscripts: userscripts::State,
     pub automations: automations::State,
     pub platform: platform::State,
+    pub darkpages: darkpages::State,
 }
 
 impl App {
@@ -78,6 +80,7 @@ impl App {
     pub fn features_page_load(&mut self, tab: u32, url: &str, finished: bool) {
         passwords::page_load(self, tab, url, finished);
         userscripts::page_load(self, tab, url, finished);
+        darkpages::page_load(self, tab, url, finished);
         automations::page_load(self, tab, url, finished);
         platform::page_load(self, tab, url, finished);
     }
@@ -85,6 +88,7 @@ impl App {
     pub fn features_tick(&mut self) {
         passwords::tick(self);
         userscripts::tick(self);
+        darkpages::tick(self);
         automations::tick(self);
         platform::tick(self);
     }

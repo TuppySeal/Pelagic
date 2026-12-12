@@ -367,8 +367,9 @@ impl App {
     }
 
     /// Closes the page of the tab at `i` and keeps the tab. The caller has checked that it may.
-    fn close_page(&mut self, i: usize) -> bool {
+    pub(crate) fn close_page(&mut self, i: usize) -> bool {
         crate::features::platform::perms::tab_gone(self, self.tabs[i].id);
+        self.more.stuck.remove(&self.tabs[i].id); // (a page that was stuck is gone: it loads afresh when woken)
         let t: &mut Tab = &mut self.tabs[i];
         if t.view.take().is_none() {
             return false;

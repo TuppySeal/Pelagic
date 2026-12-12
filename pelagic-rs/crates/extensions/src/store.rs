@@ -151,6 +151,9 @@ pub struct Extensions {
     pub folder: PathBuf,
     pub index_path: PathBuf,
     pub items: Vec<Extension>,
+    /// The web engine draws pages dark itself: the built-in dark mode injects [`darkmode::native_helper`] instead
+    /// of its script's own code (which turns the colours of the whole page and its pictures). Off by default.
+    pub native_dark: bool,
 }
 
 impl Extensions {
@@ -163,7 +166,7 @@ impl Extensions {
             .ok()
             .and_then(|t| serde_json::from_str::<Vec<Extension>>(&t).ok())
             .unwrap_or_default();
-        Extensions { folder, index_path, items }
+        Extensions { folder, index_path, items, native_dark: false }
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -272,10 +275,13 @@ impl Extensions {
     /// its body (errors are caught and logged). `dark_off` is the dark mode off list, used only by that extension.
     pub fn build_source(&self, ext: &Extension, dark_off: &[String]) -> String {
         let code = self.code(ext);
-        let (header, body) = match header_range(&code) {
+        let (header, mut body) = match header_range(&code) {
             Some(r) => (code[r.clone()].to_string(), code[r.end..].to_string()),
             None => (header_for(&ext.name, &["*://*/*".into()], "document-end", ""), code.clone()),
         };
+        if self.native_dark && ext.source == darkmode::SOURCE {
+            body = darkmode::native_helper(); // (the engine darkens the page)
+        }
         let info = serde_json::json!({"name": ext.name, "version": ext.version, "description": ext.description});
         let shim = SHIM.replace("%ID%", &serde_json::to_string(&ext.id).unwrap()).replace("%INFO%", &info.to_string());
         let prelude = if ext.source == darkmode::SOURCE { darkmode::prelude(dark_off) } else { String::new() };

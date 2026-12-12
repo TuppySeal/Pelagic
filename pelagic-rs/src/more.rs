@@ -26,6 +26,22 @@ pub struct More {
     pub split: Option<[u32; 2]>,
     /// Two pages were last laid out in halves: the next layout has to give them the whole page again.
     pub halved: std::cell::Cell<bool>,
+    /// When each tab's page last crashed or was ended (crashes.rs).
+    pub page_crashes: HashMap<u32, Instant>,
+    /// The tab the crashed or stuck page's bar is about.
+    pub crash_bar_tab: Option<u32>,
+    /// The stuck page the person chose to wait for, and when (it isn't asked about again for a while).
+    pub hung_wait: Option<(u32, Instant)>,
+    /// Tabs whose page the engine said stopped responding, and that haven't answered since.
+    pub stuck: HashSet<u32>,
+    /// The web engine's main process is gone (handled once).
+    pub engine_gone: bool,
+    /// The last end of a process every web view shares that was written down, and when: each of them reports it.
+    pub shared_failure: Option<(String, Instant)>,
+    /// When this Pelagic started, if it was started again because the last one's engine stopped.
+    pub engine_restarted: Option<Instant>,
+    /// Close now, without the usual checks: the engine is gone (the event loop sees to it).
+    pub quit_now: bool,
 }
 
 impl More {
@@ -43,6 +59,8 @@ impl More {
     /// A tab was closed.
     pub fn tab_gone(&mut self, tab: u32) {
         self.page_changed(tab);
+        self.page_crashes.remove(&tab);
+        self.stuck.remove(&tab);
         if self.split.is_some_and(|pair| pair.contains(&tab)) {
             self.split = None; // one half is gone: the split ends
         }

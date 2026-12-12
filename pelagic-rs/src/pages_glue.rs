@@ -490,7 +490,8 @@ pub(crate) fn open_path(path: &str, reveal: bool) {
         let arg = if reveal { format!("/select,\"{path}\"") } else { format!("\"{path}\"") };
         let mut explorer = std::process::Command::new("explorer");
         crate::netproxy::clean_child(&mut explorer);
-        let _ = explorer.raw_arg(arg).spawn();
+        // (the file's program is started by this Explorer: outside the processor cap too)
+        let _ = crate::resources::spawn_uncapped(explorer.raw_arg(arg), 0);
     }
     #[cfg(not(windows))]
     {

@@ -9,6 +9,11 @@
 //! `{"cmd":"darkmode_site","host":…,"off":…}` to the app instead of writing the site's storage. A site switched off
 //! with the old script (its switch is in the site's own localStorage, `__wf_gm_<id>_darkmode-off`) is migrated the
 //! first time it's opened: the key is removed and the same message is sent with `off: true`.
+//!
+//! Pelagic (Rust) normally has the web engine draw pages dark itself (the app's features/darkpages.rs), like the
+//! Python app with Qt's ForceDarkMode: the script's colour inversion made pictures on shops like Amazon come out as
+//! negatives and long pages slow to draw. The extension then injects [`native_helper`] in place of the script's own
+//! code ([`crate::Extensions::native_dark`]); the script stays the same file, for a WebView2 without that.
 
 use std::io;
 
@@ -90,6 +95,41 @@ pub fn applies_to(exts: &Extensions, off: &[String], url: &str) -> bool {
     enabled(exts)
         && (lower.starts_with("http://") || lower.starts_with("https://"))
         && !site_off(off, &crate::store::url_host(url))
+}
+
+/// Whether the web engine is to draw a page at `url` dark: as [`applies_to`], and never Pelagic's own pages.
+pub fn engine_applies(exts: &Extensions, off: &[String], url: &str) -> bool {
+    applies_to(exts, off, url) && crate::store::url_host(url) != crate::matching::INTERNAL_HOST
+}
+
+/// Sets whether the page blends anything into its background (`mix-blend-mode`): not while the engine draws it dark.
+/// Pages blending pictures into a light background (Amazon's product tiles use `multiply`) would show them nearly
+/// black on a dark one. Called with true or false; does nothing where constructed style sheets don't exist.
+const BLEND_FN: &str = r#"function (dark) {
+  try {
+    var s = window.__pelagicNoBlend;
+    if (!s) { s = new CSSStyleSheet(); s.replaceSync('* { mix-blend-mode: normal !important; }'); window.__pelagicNoBlend = s; }
+    var list = Array.prototype.slice.call(document.adoptedStyleSheets || []), has = list.indexOf(s) >= 0;
+    if (dark && !has) document.adoptedStyleSheets = list.concat([s]);
+    else if (!dark && has) document.adoptedStyleSheets = list.filter(function (x) { return x !== s; });
+  } catch (e) {}
+}"#;
+
+/// The extension's code while the engine draws pages dark (it replaces the script's body; the header and the
+/// prelude's per-site switch stay): only the no-blending style, on the sites dark mode is on for. The prelude's
+/// `__pelagicDarkSetOff` calls `__pelagicDarkSync` when the off list changes.
+pub fn native_helper() -> String {
+    format!(
+        "// Pelagic: the web engine draws this page dark. Nothing blends into the (now dark) background meanwhile.\n\
+         var __pelagicBlend = {BLEND_FN};\n\
+         window.__pelagicDarkSync = function () {{ __pelagicBlend(!GM_getValue('darkmode-off', false)); }};\n\
+         window.__pelagicDarkSync();\n"
+    )
+}
+
+/// For a page that is already open when its dark mode changes: blending stops (`dark`) or comes back at once.
+pub fn blend_js(dark: bool) -> String {
+    format!("(function () {{ var f = {BLEND_FN}; f({dark}); }})();")
 }
 
 /// Runs in open tabs after the off list changed: the page darkens or lightens at once (no reload needed).

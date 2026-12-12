@@ -32,6 +32,60 @@ pub fn call(_view: &wry::WebView, _method: &str, _params: &Value, done: impl FnO
     done(Err("not available on this system yet".into()));
 }
 
+/// A call on another DevTools session of the same web view: one the engine opened for a frame from another site
+/// (which runs in a process of its own) after `Target.setAutoAttach` with `flatten`. False when the engine can't
+/// (a WebView2 older than 1.0.1587); the answer is not waited for.
+#[cfg(windows)]
+pub fn call_session(view: &wry::WebView, session: &str, method: &str, params: &Value) -> bool {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_11;
+    use windows::core::{HSTRING, Interface};
+    use wry::WebViewExtWindows;
+    let Ok(webview) = view.webview().cast::<ICoreWebView2_11>() else { return false };
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+    // SAFETY: the engine's own web view, called on the thread that owns it
+    unsafe {
+        webview.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &HSTRING::from(method),
+                                                     &HSTRING::from(params.to_string()), &handler)
+    }
+    .is_ok()
+}
+
+#[cfg(not(windows))]
+pub fn call_session(_view: &wry::WebView, _session: &str, _method: &str, _params: &Value) -> bool {
+    false
+}
+
+/// Calls `f` with the parameters (JSON) of each DevTools `event` of the web view: from its own session and from those
+/// of the frames attached to it.
+#[cfg(windows)]
+pub fn on_event(view: &wry::WebView, event: &str, f: impl Fn(String) + 'static) -> Result<(), String> {
+    use webview2_com::DevToolsProtocolEventReceivedEventHandler;
+    use windows::core::{HSTRING, PWSTR};
+    use wry::WebViewExtWindows;
+    let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut json = PWSTR::null();
+        // SAFETY: the engine's arguments, valid during the call; take_pwstr frees the string it hands over
+        unsafe { args.ParameterObjectAsJson(&mut json)? };
+        if !json.is_null() {
+            f(webview2_com::take_pwstr(json));
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: the engine's own web view, on the thread that owns it, and a handler that lives as long as it needs to
+    unsafe {
+        let receiver = view.webview().GetDevToolsProtocolEventReceiver(&HSTRING::from(event)).map_err(|e| e.to_string())?;
+        receiver.add_DevToolsProtocolEventReceived(&handler, &mut token).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn on_event(_view: &wry::WebView, _event: &str, _f: impl Fn(String) + 'static) -> Result<(), String> {
+    Err("not available on this system yet".into())
+}
+
 /// A left click at CSS pixel (x, y) of the viewport.
 pub fn click(view: &wry::WebView, x: f64, y: f64, done: impl FnOnce(Result<(), String>) + 'static) {
     use serde_json::json;

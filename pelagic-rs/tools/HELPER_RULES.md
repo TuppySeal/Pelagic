@@ -13,6 +13,8 @@ Several agents wire features into the Rust app at the same time. To avoid overwr
   `cargo build --offline` / `cargo test --offline -p pelagic` from `pelagic-rs/`.
 - NEVER open a visible window on the user's desktop: always launch test builds with `PELAGIC_TEST_OFFSCREEN=1` (the
   window renders off screen, out of the taskbar, without focus), and stop your instance as soon as a test is done.
+  Only when the user asks to watch, add `PELAGIC_TEST_SCREEN=x,y,width,height` (screen pixels, e.g. the monitor they
+  name): the test window is shown there instead, still disabled and without taking the focus.
 - Test in the real app: run your build with a temporary profile and your own DevTools port, e.g.
   `PELAGIC_HOME=$(mktemp -d) WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<your port>
   target-<feature>/x86_64-pc-windows-gnullvm/debug/pelagic.exe <url> &` and drive it with

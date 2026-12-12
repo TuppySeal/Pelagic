@@ -80,7 +80,7 @@ fn start_private_process(from: &Path) -> Result<PathBuf, String> {
     // engine switches (a proxy, a DevTools port) belong to this process; the new one applies its own settings
     cmd.env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
     crate::netproxy::clean_child(&mut cmd);
-    match cmd.spawn() {
+    match crate::resources::spawn_uncapped(&mut cmd, 0) {
         Ok(_) => Ok(dir),
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);

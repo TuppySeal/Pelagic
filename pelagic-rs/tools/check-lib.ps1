@@ -3,6 +3,8 @@
 #   . "$PSScriptRoot\check-lib.ps1"
 # The window is built off every screen and disabled (PELAGIC_TEST_OFFSCREEN); nothing here may open a visible window,
 # touch the real profile (%LOCALAPPDATA%\Pelagic, %LOCALAPPDATA%\AtlasBrowser) or stop a Pelagic of the user's.
+# To watch a run, when the user asks to: set PELAGIC_TEST_SCREEN=x,y,width,height (screen pixels, e.g. a whole monitor)
+# before running a check. The test windows are then shown there, still disabled and never taking the focus.
 $script:id = 0
 $script:fails = 0
 $script:app = $null
@@ -53,7 +55,9 @@ function Start-TestApp([string]$exe, [int]$port, [hashtable]$extra = @{}, [hasht
     $script:work = if ($reuse) { $reuse } else { Join-Path ([IO.Path]::GetTempPath()) "pelagic-check-$PID-$(Get-Random)" }
     New-Item -ItemType Directory -Force "$($script:work)\profile", "$($script:work)\downloads" | Out-Null
     foreach ($name in $seed.Keys) {
-        [IO.File]::WriteAllText("$($script:work)\profile\$name", [string]$seed[$name], (New-Object Text.UTF8Encoding $false))
+        $file = "$($script:work)\profile\$name"
+        New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null   # (e.g. extensions\index.json)
+        [IO.File]::WriteAllText($file, [string]$seed[$name], (New-Object Text.UTF8Encoding $false))
     }
     $env:PELAGIC_HOME = "$($script:work)\profile"
     $env:PELAGIC_TEST_OFFSCREEN = '1'
@@ -135,10 +139,11 @@ function Png-Size([string]$path) {
 # A tiny web server on 127.0.0.1 for test pages (and a fake AI service). $routes maps a path to
 # @{ type = 'text/html'; body = '...' } or @{ script = 'param($method, $body) @{ type = ...; body = ... }' } (run per request).
 # (Pages are served over http because wry drops IPC messages from file:// pages: their address isn't a valid URI.)
-function Start-WebServer([int]$webPort, [hashtable]$routes) {
+# $hostName: 'localhost' makes it another site than 127.0.0.1 (whose pages the engine runs in a process of their own).
+function Start-WebServer([int]$webPort, [hashtable]$routes, [string]$hostName = '127.0.0.1') {
     $state = [hashtable]::Synchronized(@{ routes = $routes; log = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
     $listener = New-Object System.Net.HttpListener
-    $listener.Prefixes.Add("http://127.0.0.1:$webPort/")
+    $listener.Prefixes.Add("http://$($hostName):$webPort/")
     $listener.Start()
     $ps = [powershell]::Create()
     [void]$ps.AddScript({
@@ -167,7 +172,7 @@ function Start-WebServer([int]$webPort, [hashtable]$routes) {
         }
     }).AddArgument($listener).AddArgument($state)
     $handle = $ps.BeginInvoke()
-    return @{ listener = $listener; ps = $ps; handle = $handle; state = $state; url = "http://127.0.0.1:$webPort" }
+    return @{ listener = $listener; ps = $ps; handle = $handle; state = $state; url = "http://$($hostName):$webPort" }
 }
 function Stop-WebServer($srv) {
     if (-not $srv) { return }
