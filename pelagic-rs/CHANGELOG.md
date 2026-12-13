@@ -106,6 +106,9 @@ Changes since the 0.1.2 preview. The version number has not been raised yet.
   Windows.
 
 ### Security and privacy
+- The AI agent now asks before it places an order. It missed buttons such as *Place your order*, *Book now* and
+  *Cancel subscription*, and Amazon-style buttons whose words sit in a separate element. It now reads every name a
+  button has, and asks before sending a checkout or card form whatever the button says.
 - A web page can no longer give the browser commands. Any site, even in a background tab, could close the window, open
   and close tabs, add bookmarks, bring up the save and print dialogs or start *Summarize* on your AI key, by sending
   the message Pelagic's shortcut script sends or by making up a key press. Only keys you really press count now. The

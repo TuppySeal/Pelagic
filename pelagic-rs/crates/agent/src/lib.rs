@@ -12,7 +12,7 @@
 //!    `agent.on_reply(req.generation, reply, &page)`.
 //! 4. `Next::Act { tab, step, confirm, delay_ms }`: select the tab, wait, ask `confirm` if set (No →
 //!    `agent.declined`), execute the step with the `pagejs` scripts (for clicks, ask
-//!    `agent.needs_confirmation(&step, Some(label))` after PREPARE_CLICK; result texts are in [`msg`]), then
+//!    `agent.needs_confirmation(&step, Some(&info))` after PREPARE_CLICK; result texts are in [`msg`]), then
 //!    `agent.on_result(ActionResult, &page)` → `Next::Settle` (wait for loading, then `agent.after_settle`) or the
 //!    next planned `Act`, or `Observe` again.
 //! 5. `Next::Ask` → show the question; `agent.user_replied(answer, &page)`. `Next::Finish` → show the message and run

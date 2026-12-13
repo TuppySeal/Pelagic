@@ -344,15 +344,16 @@ fn vision_off_or_text_only_provider_adds_no_note() {
 fn agent_executes_native_click_and_preserves_guard() {
     let a = Agent::new("t", AgentSettings { guard: true, ..settings() });
     let click = Step::Click { at: ClickAt::Point { x: 200.0, y: 200.0 } };
-    assert_eq!(a.needs_confirmation(&click, Some("canvas")), None);
-    let prompt = a.needs_confirmation(&click, Some("Delete")).unwrap();
+    let found = |label: &str| msg::click_info(Some(&json!({"ok": true, "label": label}).to_string())).unwrap();
+    assert_eq!(a.needs_confirmation(&click, Some(&found("canvas"))), None);
+    let prompt = a.needs_confirmation(&click, Some(&found("Delete"))).unwrap();
     assert_eq!(prompt, "This looks like an irreversible action.\n\nAllow: click \"Delete\"?");
     let info = msg::click_info(Some(r#"{"ok":true,"x":200,"y":200,"good":true,"kind":"canvas","label":"canvas"}"#)).unwrap();
     assert!(info.good);
     assert_eq!(msg::click_text(&info, None).unwrap(), "Clicked (200, 200) \"canvas\".");
     // Without the guard nothing is asked.
     let off = Agent::new("t", settings());
-    assert_eq!(off.needs_confirmation(&click, Some("Delete")), None);
+    assert_eq!(off.needs_confirmation(&click, Some(&found("Delete"))), None);
     // Invalid coordinates never reach the page.
     let mut a = started(settings());
     let p = page();

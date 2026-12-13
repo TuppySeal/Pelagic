@@ -454,13 +454,13 @@ impl App {
                     Ok(i) => i,
                     Err(e) => return self.agent_result(ActionResult::failed(e)),
                 };
-                let target = format!("{}|{}", info.kind, info.label);
+                let target = format!("{}|{}|{:?}|{}", info.kind, info.label, info.words, info.buys);
                 match approval {
                     Approval::Target(shown) if shown != target => return self.changed_since_asked(),
                     Approval::Target(_) => {}
                     // (a "yes" to the action alone didn't cover what it turns out to click)
                     _ => {
-                        if let Some(q) = self.agent.as_ref().unwrap().needs_confirmation(&step, Some(&info.label)) {
+                        if let Some(q) = self.agent.as_ref().unwrap().needs_confirmation(&step, Some(&info)) {
                             return self.ask_to_confirm(tab, Act::Step(step), Approval::Target(target), q);
                         }
                     }

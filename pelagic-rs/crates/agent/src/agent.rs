@@ -550,20 +550,18 @@ impl Agent {
 
     /// The guard for a step about to run: Some(prompt) means ask the user (Yes/No) first; on No report
     /// [`msg::DECLINED_CLICK`] (click) or `msg::watch_failed(msg::WATCH_DECLINED)` (watch) as a failed result.
-    /// `element_label` is the label PREPARE_CLICK returned for the clicked element.
-    pub fn needs_confirmation(&self, step: &Step, element_label: Option<&str>) -> Option<String> {
-        let why = "This looks like an irreversible action.";
+    /// `target` is what PREPARE_CLICK found there to click.
+    pub fn needs_confirmation(&self, step: &Step, target: Option<&msg::ClickInfo>) -> Option<String> {
         match step {
             Step::Click { .. } => {
-                let label = element_label.unwrap_or("");
-                (self.settings.guard && msg::is_sensitive(label))
-                    .then(|| format!("{why}\n\nAllow: click \"{label}\"?"))
+                let info = target.filter(|_| self.settings.guard)?;
+                msg::click_risk(info).map(|(why, what)| format!("{why}\n\nAllow: click {what}?"))
             }
             Step::Watch(w) => {
                 let risky = msg::sensitive_watch_steps(w.steps.as_ref());
                 (!risky.is_empty() && (self.settings.confirm_all || self.settings.guard)).then(|| {
                     let list = dumps(&Value::Array(risky), Dumps::PY);
-                    format!("{why}\n\nAllow: repeat risky steps: {}?", take(&list, 150))
+                    format!("This looks like an irreversible action.\n\nAllow: repeat risky steps: {}?", take(&list, 150))
                 })
             }
             _ => None,

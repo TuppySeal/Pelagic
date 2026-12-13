@@ -8,9 +8,34 @@ use std::sync::LazyLock;
 use crate::pyjson::{Dumps, dumps, fmt_g, py_str, py_str_or, take, truthy_opt};
 use crate::step::TextFormat;
 
-/// Clicks/steps whose label looks irreversible (buy, send, delete, post...).
+/// Words that look irreversible or cost money (buy, order, book, cancel a subscription, send, delete, post...). Each
+/// of a control's names is tried on its own, so `^...$` means the whole name.
 pub static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r"(?i)\b(buy|purchase|place\s+order|pay|checkout|check\s+out|order\s+now|subscribe|donate|delete|remove\s+account|send|post|publish|tweet|submit|confirm|transfer|withdraw|unsubscribe)\b",
+    r"(?ix)
+    \b(
+        # buying and paying
+        buy | purchase | pay | checkout | check\s+out | donate | give\s+now | subscribe | redeem
+      | order\s+now | rent\s+now | bid\s+now | book\s+(now|it)
+      | (place|complete|finish|finali[sz]e) \s+ (\w+\s+){0,2}? (order|booking|reservation|bid|bet|trade)
+      | (complete|finish|finali[sz]e) \s+ (\w+\s+){0,2}? payment
+      | book \s+ (a|an|this|the|your|my) \s+ (\w+\s+)? (room|flight|trip|table|tickets?|stay|appointment|hotel|car)
+      | reserve
+      | start \s+ (\w+\s+){0,2}? (trial|membership|subscription)
+        # cancelling and closing
+      | (cancel|end|stop) \s+ (\w+\s+){0,2}? (subscription|membership)
+      | cancel \s+ (\w+\s+){0,2}? (order|booking|reservation|plan|account)
+      | (close|deactivate|terminate) \s+ (\w+\s+)? account | deactivate
+        # deleting, sending, moving money
+      | delete | erase | empty\s+(the\s+)?(trash|bin) | remove\s+account | send | post | publish | tweet | submit
+      | confirm | transfer | withdraw | unsubscribe | authori[sz]e | approve
+        # a few of the same in other languages
+      | kaufen | bestellen | bezahlen | zahlungspflichtig | acheter | commander | payer | réserver
+      | comprar | pagar | reservar | acquista | betalen | afrekenen
+    )\b
+      # a button that says only Order or Book, perhaps with a price
+    | ^ \W* (order|book) (\W* [$€£¥] \s? [\d.,]+)? \W* $
+    | 購入 | 支払 | 注文する | 购买 | 下单 | 支付
+    ",
 ).unwrap());
 
 pub fn is_sensitive(text: &str) -> bool {
@@ -27,6 +52,10 @@ pub struct KeyTarget {
     pub label: String,
     /// The words on the button that Enter would press in this field's form ("" without one).
     pub submit: String,
+    /// Every name of what the key would press: the button itself, or the submit button of the field's form.
+    pub words: Vec<String>,
+    /// It sends a form that pays or places an order (one on a checkout page, or with card fields).
+    pub buys: bool,
     pub form: bool,
     /// The form sends its contents (method=post).
     pub post: bool,
@@ -62,15 +91,26 @@ pub fn key_risk(spec: &str, target: Option<&KeyTarget>) -> Option<String> {
     }
     let Some(t) = target else { return Some(format!("press {spec} (the page didn't say what has the keyboard)")) };
     let name = take(&t.label, 60);
+    let risky = t.words.iter().find(|w| is_sensitive(w));
     match t.kind.as_str() {
         "frame" => Some(format!("press {spec} inside a frame Pelagic can't see into")),
-        "button" => is_sensitive(&t.label).then(|| format!("press {spec} on \"{name}\"")),
+        "button" => {
+            let name = match risky {
+                Some(word) if !is_sensitive(&t.label) => take(word, 60),
+                _ => name,
+            };
+            (is_sensitive(&t.label) || risky.is_some() || t.buys).then(|| format!("press {spec} on \"{name}\""))
+        }
         "field" if enter => {
             let named = || format!("press {spec} in \"{name}\"");
             if is_sensitive(&t.submit) {
                 Some(format!("{} (its button says \"{}\")", named(), take(&t.submit, 60)))
+            } else if t.buys {
+                Some(format!("{} (this pays or places an order)", named()))
             } else if t.search {
                 None // searching changes nothing
+            } else if let Some(word) = risky {
+                Some(format!("{} (its button says \"{}\")", named(), take(word, 60)))
             } else if t.composer {
                 (!shift).then(|| format!("{} (this may send what is written there)", named())) // Shift+Enter: a new line
             } else if t.form && t.post {
@@ -207,6 +247,27 @@ pub struct ClickInfo {
     pub checkable: bool,
     /// Checked state before the click (true/false/"mixed"/null).
     pub before: Value,
+    /// Every name of what is there to be clicked: a page can keep them apart from the label.
+    pub words: Vec<String>,
+    /// The click sends a form that pays or places an order, or goes into a payment frame.
+    pub buys: bool,
+}
+
+/// Why the guard asks before this click, and what to call it in the question (None: it needn't).
+pub fn click_risk(info: &ClickInfo) -> Option<(&'static str, String)> {
+    let names = || std::iter::once(&info.label).chain(&info.words);
+    let quoted = |name: &String| format!("\"{}\"", take(name, 80));
+    if let Some(word) = names().find(|w| is_sensitive(w)) {
+        return Some(("This looks like an irreversible action.", quoted(word)));
+    }
+    info.buys.then(|| {
+        let what = match names().find(|w| !w.is_empty()) {
+            Some(name) => quoted(name),
+            None if info.kind.starts_with("iframe") => "inside a frame Pelagic can't see into".to_string(),
+            None => "this button".to_string(),
+        };
+        ("This looks like it pays or places an order.", what)
+    })
 }
 
 /// PREPARE_CLICK reply → Ok(info) or Err(result text, a failure).
@@ -220,7 +281,11 @@ pub fn click_info(raw: Option<&str>) -> Result<ClickInfo, String> {
                    label: info.get("label").map(py_str).unwrap_or_default(),
                    kind: info.get("kind").map(py_str).unwrap_or_default(),
                    checkable: truthy_opt(info.get("checkable")),
-                   before: info.get("before").cloned().unwrap_or(Value::Null) })
+                   before: info.get("before").cloned().unwrap_or(Value::Null),
+                   words: info.get("words").and_then(Value::as_array)
+                       .map(|list| list.iter().filter_map(|w| w.as_str().map(str::to_string)).collect())
+                       .unwrap_or_default(),
+                   buys: truthy_opt(info.get("buys")) })
 }
 
 /// What the click step does after PREPARE_CLICK, given the guard's answer for a sensitive label.
@@ -372,6 +437,40 @@ mod tests {
     }
 
     #[test]
+    fn words_that_order_book_or_cancel() {
+        for s in ["Place your order", "PLACE YOUR ORDER", "Complete my order", "Finalise booking", "Book now",
+                  "Book this room", "Book", "Reserve a table", "Cancel subscription", "Cancel Prime membership",
+                  "End membership", "Cancel my order", "Close account", "Start your free trial", "Place bid", "Order",
+                  "Order \u{b7} $12.99", "Jetzt kaufen", "Zahlungspflichtig bestellen", "Payer maintenant",
+                  "Comprar ya", "今すぐ購入"] {
+            assert!(is_sensitive(s), "{s}");
+        }
+        for s in ["Add to cart", "Cancel", "Close", "Order history", "Your orders", "Sort order", "Track your order",
+                  "Bookmark this page", "Books", "Payment methods", "Start shopping", "Deleted items",
+                  "All rights reserved"] {
+            assert!(!is_sensitive(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn every_name_of_a_control_counts() {
+        let click = |label: &str, words: &[&str], buys: bool| {
+            click_info(Some(&json!({"ok": true, "label": label, "words": words, "buys": buys}).to_string())).unwrap()
+        };
+        // Amazon's button: nothing on the element itself, the words in another one
+        let (why, what) = click_risk(&click("", &["Place your order"], false)).unwrap();
+        assert_eq!((why, what.as_str()), ("This looks like an irreversible action.", "\"Place your order\""));
+        assert_eq!(click_risk(&click("Continue", &["Continue", "Buy now"], false)).unwrap().1, "\"Buy now\"");
+        // a checkout form's own submit, whatever it says
+        let (why, what) = click_risk(&click("Weiter", &["Weiter"], true)).unwrap();
+        assert_eq!((why, what.as_str()), ("This looks like it pays or places an order.", "\"Weiter\""));
+        assert_eq!(click_risk(&click("", &[], true)).unwrap().1, "this button");
+        let frame = ClickInfo { kind: "iframe".into(), ..click("", &[], true) };
+        assert_eq!(click_risk(&frame).unwrap().1, "inside a frame Pelagic can't see into");
+        assert_eq!(click_risk(&click("Add to cart", &["Add to cart"], false)), None);
+    }
+
+    #[test]
     fn keys_that_could_send_something() {
         let field = |f: fn(&mut KeyTarget)| {
             let mut t = KeyTarget { kind: "field".into(), label: "Name".into(), ..Default::default() };
@@ -391,6 +490,12 @@ mod tests {
         let button = |label: &str| KeyTarget { kind: "button".into(), label: label.into(), ..Default::default() };
         assert!(key_risk("Space", Some(&button("Delete account"))).is_some());
         assert_eq!(key_risk("Enter", Some(&button("Next"))), None);
+        let amazon = KeyTarget { words: vec!["Place your order".into()], ..button("placeYourOrder1") };
+        assert_eq!(key_risk("Enter", Some(&amazon)).unwrap(), "press Enter on \"Place your order\"");
+        assert!(key_risk("Space", Some(&KeyTarget { buys: true, ..button("Weiter") })).is_some());
+        assert!(key_risk("Enter", Some(&field(|t| { t.form = true; t.buys = true; }))).unwrap().contains("places an order"));
+        assert!(key_risk("Enter", Some(&field(|t| t.words = vec!["Book now".into()]))).unwrap().contains("Book now"));
+        assert_eq!(key_risk("Enter", Some(&field(|t| { t.search = true; t.words = vec!["Submit search".into()]; }))), None);
         assert!(key_risk("Enter", Some(&KeyTarget { kind: "frame".into(), ..Default::default() })).is_some());
         assert_eq!(key_risk("Enter", Some(&KeyTarget { kind: "page".into(), ..Default::default() })), None);
         assert!(key_risk("Enter", None).is_some(), "unknown: ask");

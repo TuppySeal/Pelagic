@@ -208,8 +208,49 @@ pub const SELECTION_AND_TEXT: &str = r###"
 })()
 "###;
 
-pub const PREPARE_CLICK: &str = r###"
+// What the guard reads about a control, for the click and key scripts: every name it goes by (a page can keep them in
+// different places; Amazon's buttons have their words in a separate element), and whether pressing it sends a form
+// that pays or places an order.
+macro_rules! guard_helpers {
+    () => {
+        r###"
+  const __names = (el) => {
+    const out = [];
+    const add = (s) => { s = String(s || '').replace(/\s+/g, ' ').trim().slice(0, 200); if (s && !out.includes(s)) out.push(s); };
+    if (!el || !el.tagName) return out;
+    const tag = el.tagName.toLowerCase(), root = el.getRootNode();
+    const said = (id) => { const n = id && root.getElementById && root.getElementById(id); return n ? n.innerText || n.textContent : ''; };
+    add(el.getAttribute('aria-label'));
+    add((el.getAttribute('aria-labelledby') || '').split(/\s+/).map(said).join(' '));
+    // (a long text is a block of the page, not a button's name)
+    if (!/^(input|select|textarea)$/.test(tag) && (el.innerText || '').length <= 200) add(el.innerText);
+    if (tag === 'input' && /^(button|submit|reset|image)$/i.test(el.type)) add(el.value);
+    add(el.getAttribute('title')); add(el.getAttribute('alt'));
+    if (el.matches('button,a,[role=button],[role=link]'))
+      for (const n of el.querySelectorAll('img[alt],[aria-label]')) add(n.getAttribute('alt') || n.getAttribute('aria-label'));
+    return out.slice(0, 12);
+  };
+  const __paying = (loc) => !!loc && (/^(pay|payments?|checkout|secure-?pay)\./i.test(loc.hostname) ||
+    /(^|\/)(checkouts?|payments?|checkout-[^\/]*|payment-[^\/]*|pay|buy|purchase|billing|place-?order|order-?review)(\/|\.|$)/i.test(loc.pathname));
+  const __cardField = (f) => /^cc-/.test((f.getAttribute('autocomplete') || '').toLowerCase().trim().split(/\s+/).pop() || '') ||
+    /card.?num|cc.?num|cardnumber|cvc|cvv|security.?code/i.test((f.name || '') + ' ' + (f.id || ''));
+  // a form that isn't a search, on a checkout or payment page or with card fields in it
+  const __paymentForm = (form, at) => !!form && !(form.getAttribute('role') === 'search' || form.closest('[role=search]') ||
+      form.querySelector('input[type=search]') || /search/i.test(form.getAttribute('action') || '')) &&
+    (__paying(location) || __paying(at.ownerDocument.location) || Array.from(form.elements).some(__cardField));
+  const __buys = (c) => {   // the control is the submit of such a form
+    if (!c || !c.tagName) return false;
+    const tag = c.tagName.toLowerCase(), type = (c.type || '').toLowerCase();
+    const submits = tag === 'input' ? type === 'submit' || type === 'image' : tag === 'button' && type === 'submit';
+    return submits && __paymentForm(c.form, c);
+  };
+"###
+    };
+}
+
+pub const PREPARE_CLICK: &str = concat!(r###"
 ((i) => {
+"###, guard_helpers!(), r###"
 
   const __CHECK_ROLES = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
   const isCheckable = (el) => {
@@ -266,14 +307,19 @@ pub const PREPARE_CLICK: &str = r###"
   const label = ((checkable ? el.getAttribute('aria-label') || controlLabel(el) : '') || el.getAttribute('aria-label') ||
     el.innerText || (checkable ? '' : el.value) || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const kind = el.tagName.toLowerCase() + ((el.getAttribute('type') || '') ? ':' + el.getAttribute('type') : '');
+  // for the guard: what's really there to be clicked too (something can lie over the element)
+  const ctl = el.closest('button,a,input,[role=button],[role=link]') || el;
+  const under = hit ? hit.closest('button,a,input,[role=button],[role=link]') || hit : ctl;
+  const words = [...new Set([el, ctl, under].flatMap(__names))];
   window.__atlasLastTarget = el;
   return JSON.stringify({ ok: true, x: x, y: y, good: good, label: label, kind: kind,
-                          checkable: checkable, before: checkState(el) });
+                          checkable: checkable, before: checkState(el), words: words, buys: __buys(ctl) || __buys(under) });
 })(%s)
-"###;
+"###);
 
-pub const PREPARE_COORDINATE_CLICK: &str = r###"
+pub const PREPARE_COORDINATE_CLICK: &str = concat!(r###"
 ((x, y) => {
+"###, guard_helpers!(), r###"
 
   const __CHECK_ROLES = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
   const isCheckable = (el) => {
@@ -334,10 +380,31 @@ pub const PREPARE_COORDINATE_CLICK: &str = r###"
   const label = ((checkable ? ctl.getAttribute('aria-label') || controlLabel(ctl) : '') || el.getAttribute('aria-label') ||
     el.innerText || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const kind = checkable ? ctl.tagName.toLowerCase() + (ctl.type ? ':' + ctl.type : '') : el.tagName.toLowerCase();
+  // for the guard, look on into same-origin frames (a cross-origin one can't be read)
+  let deep = hit, px = x, py = y;
+  while (/^(iframe|frame)$/i.test(deep.tagName)) {
+    let doc = null;
+    try { doc = deep.contentDocument; } catch (e) {}
+    if (!doc) break;
+    const r = deep.getBoundingClientRect();
+    px -= r.left; py -= r.top;
+    const inner = doc.elementFromPoint(px, py);
+    if (!inner) break;
+    deep = inner;
+  }
+  const under = deep.closest('button,a,input,[role=button],[role=link]') || deep;
+  let buys = __buys(under);
+  if (/^(iframe|frame)$/i.test(deep.tagName)) {   // a payment provider's frame, or any frame on a checkout page
+    let host = '';
+    try { host = new URL(deep.src, location.href).hostname; } catch (e) {}
+    buys = __paying(location) ||
+      /(^|\.)(stripe\.com|adyen\.com|braintreegateway\.com|paypal\.com|klarna\.com|checkout\.com|squareup\.com|paddle\.com|razorpay\.com|mollie\.com)$/i.test(host);
+  }
+  const words = [...new Set([el, under].flatMap(__names))];
   window.__atlasLastTarget = checkable ? ctl : null;
-  return JSON.stringify({ok: true, x, y, good: true, label, kind, checkable, before: checkable ? checkState(ctl) : null});
+  return JSON.stringify({ok: true, x, y, good: true, label, kind, checkable, before: checkable ? checkState(ctl) : null, words, buys});
 })(%s)
-"###;
+"###);
 
 /// After a click: is the checkbox/radio/switch the click was aimed at on now?
 pub const CHECK_STATE: &str = r###"
@@ -628,8 +695,9 @@ pub const FOCUSED_FIELD: &str = r###"
 
 /// What would receive a key press now: see msg::KeyTarget. Looks through shadow roots and same-origin frames; a
 /// password field's contents are left out.
-pub const KEY_TARGET: &str = r###"
+pub const KEY_TARGET: &str = concat!(r###"
 (() => {
+"###, guard_helpers!(), r###"
   const words = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   let el = document.activeElement;
   for (;;) {
@@ -652,12 +720,14 @@ pub const KEY_TARGET: &str = r###"
   const label = words(el.getAttribute('aria-label') || (pressed ? el.innerText || (type === 'checkbox' || type === 'radio' ? caption : el.value) : '') ||
     caption || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('title') || tag);
   const form = el.form || el.closest('form');
-  let submit = '';
+  let submit = '', b = null;
   if (form) {
-    const b = Array.from(form.elements || []).find((x) => x.tagName === 'BUTTON' && x.type === 'submit' || x.tagName === 'INPUT' && x.type === 'submit')
+    b = Array.from(form.elements || []).find((x) => x.tagName === 'BUTTON' && x.type === 'submit' || x.tagName === 'INPUT' && x.type === 'submit')
       || form.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
     if (b) submit = words(b.getAttribute('aria-label') || b.innerText || b.value || b.getAttribute('alt'));
   }
+  // for the guard: every name of what would be pressed, and whether that sends a payment
+  const names = __names(pressed ? el : b), buys = pressed ? __buys(el) : __paymentForm(form, el);
   const search = type === 'search' || role === 'searchbox' || !!el.closest('[role=search]') ||
     !!form && form.getAttribute('role') === 'search' ||
     /^(q|query|search)$/i.test(el.getAttribute('name') || '') ||
@@ -667,9 +737,10 @@ pub const KEY_TARGET: &str = r###"
   const post = !!form && (form.getAttribute('method') || '').toLowerCase() === 'post';
   const value = type === 'password' ? '' : String(el.isContentEditable ? el.innerText : el.value || '').slice(0, 500);
   const state = [location.href, tag, type, el.id, el.getAttribute('name'), label, submit, value].join('|');
-  return JSON.stringify({ kind: pressed ? 'button' : 'field', label, submit, form: !!form, post, search, composer, state });
+  return JSON.stringify({ kind: pressed ? 'button' : 'field', label, submit, form: !!form, post, search, composer, state,
+                          words: names, buys });
 })()
-"###;
+"###);
 
 /// Formatted text into the focused field of this frame: a paste event first (rich editors handle it), then the
 /// browser's own insert commands, which keep undo and fire the page's input events.
